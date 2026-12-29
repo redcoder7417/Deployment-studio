@@ -21,7 +21,11 @@ import {
 import { startValidationOrDeployment } from '../src/modules/deployments/deployment.service.js';
 import { generateDeploymentWorkbookBuffer } from '../src/modules/tracker/xlsxWorkbook.generator.js';
 import { analyzeSalesforceErrors } from '../src/modules/ai/errorAnalyzer.service.js';
-import { redactSensitiveText } from '../src/modules/ai/llmClient.service.js';
+import {
+  detectAiModels,
+  inferProviderFromApiKey,
+  redactSensitiveText,
+} from '../src/modules/ai/llmClient.service.js';
 import { assistWithDeploymentContext } from '../src/modules/ai/ai.service.js';
 
 async function withTempEnv(fn) {
@@ -325,4 +329,51 @@ test('DS-018/019 errorAnalyzer classifies errors and redactSensitiveText scrubs 
   assert.ok(!redacted.includes('AQ0AQSecretToken'));
   assert.ok(!redacted.includes('my_oauth_secret'));
   assert.ok(!redacted.includes('client:secret'));
+});
+
+test('inferProviderFromApiKey and detectAiModels auto-detect provider and verify non-deprecated Gemini model', async () => {
+  assert.equal(inferProviderFromApiKey('AIzaSyExampleKey12345'), 'gemini');
+  assert.equal(inferProviderFromApiKey('sk-ant-api03-example'), 'anthropic');
+  assert.equal(inferProviderFromApiKey('sk-proj-example'), 'openai');
+  assert.equal(inferProviderFromApiKey('random-token'), null);
+
+  const mockHttp = {
+    get: async () => ({
+      data: {
+        models: [
+          {
+            name: 'models/gemini-2.5-flash',
+            supportedGenerationMethods: ['generateContent'],
+          },
+          {
+            name: 'models/gemini-3.5-flash-lite',
+            supportedGenerationMethods: ['generateContent'],
+          },
+          {
+            name: 'models/gemini-2.5-flash-preview-tts',
+            supportedGenerationMethods: ['generateContent'],
+          },
+        ],
+      },
+    }),
+    post: async (url) => {
+      if (url.includes('gemini-2.5-flash')) {
+        const err = new Error('Deprecated');
+        err.response = { status: 404 };
+        throw err;
+      }
+      return { data: { candidates: [{ content: { parts: [{ text: 'ok' }] } }] } };
+    },
+  };
+
+  const detected = await detectAiModels({
+    apiKey: 'AIzaSyFakeTestKeyForDetection123456',
+    httpClient: mockHttp,
+  });
+
+  assert.equal(detected.provider, 'gemini');
+  assert.equal(detected.recommendedModel, 'gemini-3.5-flash-lite');
+  assert.equal(detected.verified, true);
+  assert.ok(detected.models.includes('gemini-3.5-flash-lite'));
+  assert.equal(detected.models.includes('gemini-2.5-flash-preview-tts'), false);
 });

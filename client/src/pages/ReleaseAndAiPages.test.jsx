@@ -17,6 +17,7 @@ import DeploymentTrackerPage from './DeploymentTracker/DeploymentTrackerPage';
 import DeploymentHistoryPage from './DeploymentHistory/DeploymentHistoryPage';
 import AiAssistantPage from './AiAssistant/AiAssistantPage';
 import SettingsPage from './Settings/SettingsPage';
+import AppRoutes from '../routes/AppRoutes';
 
 vi.mock('../services/organizationService', () => ({
   default: { getAll: vi.fn() },
@@ -41,7 +42,7 @@ vi.mock('../services/trackerService', () => ({
   default: { exportWorkbook: vi.fn() },
 }));
 vi.mock('../services/settingsService', () => ({
-  default: { getSettings: vi.fn(), updateSettings: vi.fn() },
+  default: { getSettings: vi.fn(), updateSettings: vi.fn(), detectAiModels: vi.fn() },
 }));
 vi.mock('../services/aiService', () => ({
   default: { assist: vi.fn(), analyzeErrors: vi.fn(), getUsage: vi.fn() },
@@ -275,7 +276,15 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
       },
     });
     settingsService.updateSettings.mockResolvedValue({
-      data: { defaultApiVersion: '63.0', aiProvider: 'offline', hasAiApiKey: false },
+      data: { defaultApiVersion: '63.0', aiProvider: 'gemini', aiModel: 'gemini-3.5-flash-lite', hasAiApiKey: true },
+    });
+    settingsService.detectAiModels.mockResolvedValue({
+      data: {
+        provider: 'gemini',
+        recommendedModel: 'gemini-3.5-flash-lite',
+        verified: true,
+        models: ['gemini-3.5-flash-lite', 'gemini-3.5-flash'],
+      },
     });
 
     renderWithApp(<DeploymentHistoryPage />);
@@ -290,7 +299,44 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
     await waitFor(() => {
       expect(screen.getByLabelText(/Default API Version/i)).toHaveValue('62.0');
     });
+    await user.type(screen.getByLabelText(/API Key/i), 'AIzaSyFakeKeyForAutoDetection123456');
+    await waitFor(() => {
+      expect(settingsService.detectAiModels).toHaveBeenCalled();
+    });
+    expect(await screen.findByText(/Detected 2 model\(s\) for gemini; selected gemini-3.5-flash-lite/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Save Settings/i }));
     expect(await screen.findByText('Workspace settings saved securely.')).toBeInTheDocument();
+  });
+
+  it('retains tab page state when switching between sidebar routes', async () => {
+    const user = userEvent.setup();
+    aiService.getUsage.mockResolvedValue({ data: [] });
+    settingsService.getSettings.mockResolvedValue({
+      data: {
+        defaultApiVersion: '62.0',
+        defaultTestLevel: 'NoTestRun',
+        aiProvider: 'offline',
+        aiModel: 'deterministic-rules',
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/ai-assistant']}>
+        <AppProvider>
+          <AppRoutes />
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    const errorInput = await screen.findByLabelText(/Paste Salesforce Error/i);
+    await user.type(errorInput, 'Keep this draft across tabs');
+
+    // Switch to Settings tab via sidebar
+    await user.click(screen.getByRole('link', { name: 'Settings' }));
+    expect(await screen.findByLabelText(/Default API Version/i)).toHaveValue('62.0');
+
+    // Switch back to AI Assistant tab and confirm typed text is still preserved
+    await user.click(screen.getByRole('link', { name: 'AI Assistant' }));
+    expect(screen.getByLabelText(/Paste Salesforce Error/i)).toHaveValue('Keep this draft across tabs');
   });
 });

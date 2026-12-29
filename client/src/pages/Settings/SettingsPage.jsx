@@ -1,15 +1,44 @@
-import { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, KeyRound, Save } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  KeyRound,
+  Loader2,
+  Save,
+  Sparkles,
+} from 'lucide-react';
 import settingsService from '../../services/settingsService';
 import PageHeader from '../../components/common/PageHeader';
 import FilterDropdown from '../../components/common/FilterDropdown';
 import LoadingState from '../../components/common/LoadingState';
 
+const DEFAULT_MODEL_BY_PROVIDER = {
+  offline: 'deterministic-rules',
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-3-5-sonnet-latest',
+  gemini: 'gemini-3.5-flash-lite',
+  custom: 'gpt-4o-mini',
+};
+
+const KNOWN_DEFAULT_MODELS = new Set(Object.values(DEFAULT_MODEL_BY_PROVIDER));
+
+function inferProviderFromKeyPrefix(key) {
+  const trimmed = String(key || '').trim();
+  if (trimmed.startsWith('AIza')) return 'gemini';
+  if (trimmed.startsWith('sk-ant-')) return 'anthropic';
+  if (trimmed.startsWith('sk-')) return 'openai';
+  return null;
+}
+
 export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [detecting, setDetecting] = useState(false);
+  const [detectedModels, setDetectedModels] = useState([]);
+  const [detectionNotice, setDetectionNotice] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [savedNotice, setSavedNotice] = useState('');
+  const lastAutoDetectedKeyRef = useRef('');
 
   const [form, setForm] = useState({
     defaultApiVersion: '62.0',
@@ -63,6 +92,68 @@ export default function SettingsPage() {
       setErrorMessage(err.message || 'Failed to save settings.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDetectModels = async (overrideKey = null, overrideProvider = null) => {
+    const keyToUse =
+      typeof overrideKey === 'string' ? overrideKey.trim() : form.aiApiKey.trim();
+    const providerToUse = overrideProvider || form.aiProvider;
+    setDetecting(true);
+    setErrorMessage('');
+    setDetectionNotice('');
+    try {
+      const res = await settingsService.detectAiModels({
+        ...(keyToUse ? { apiKey: keyToUse } : {}),
+        aiProvider: providerToUse,
+        aiBaseUrl: form.aiBaseUrl,
+      });
+      const data = res.data || {};
+      const models = data.models || [];
+      setDetectedModels(models);
+      setForm((prev) => ({
+        ...prev,
+        aiProvider: data.provider || prev.aiProvider,
+        aiModel: data.recommendedModel || prev.aiModel,
+      }));
+      setDetectionNotice(
+        `Detected ${models.length} model(s) for ${data.provider}; selected ${data.recommendedModel}${
+          data.verified ? ' (verified live)' : ''
+        }.`
+      );
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to detect AI models for API key.');
+    } finally {
+      setDetecting(false);
+    }
+  };
+
+  const handleApiKeyChange = (nextKey) => {
+    const inferred = inferProviderFromKeyPrefix(nextKey);
+    setForm((p) => {
+      const nextProvider = inferred || p.aiProvider;
+      const shouldSwitchModel =
+        inferred &&
+        inferred !== p.aiProvider &&
+        (!p.aiModel || KNOWN_DEFAULT_MODELS.has(p.aiModel));
+      return {
+        ...p,
+        aiApiKey: nextKey,
+        aiProvider: nextProvider,
+        aiModel: shouldSwitchModel
+          ? DEFAULT_MODEL_BY_PROVIDER[inferred] || p.aiModel
+          : p.aiModel,
+      };
+    });
+
+    const trimmed = nextKey.trim();
+    if (
+      inferred &&
+      trimmed.length >= 28 &&
+      trimmed !== lastAutoDetectedKeyRef.current
+    ) {
+      lastAutoDetectedKeyRef.current = trimmed;
+      handleDetectModels(trimmed, inferred);
     }
   };
 
@@ -194,7 +285,18 @@ export default function SettingsPage() {
                 id="set-ai-provider"
                 label="LLM Provider"
                 value={form.aiProvider}
-                onChange={(val) => setForm((p) => ({ ...p, aiProvider: val }))}
+                onChange={(val) =>
+                  setForm((p) => {
+                    const nextDefault = DEFAULT_MODEL_BY_PROVIDER[val] || p.aiModel;
+                    const shouldSwitchModel =
+                      !p.aiModel || KNOWN_DEFAULT_MODELS.has(p.aiModel);
+                    return {
+                      ...p,
+                      aiProvider: val,
+                      aiModel: shouldSwitchModel ? nextDefault : p.aiModel,
+                    };
+                  })
+                }
                 options={[
                   { value: 'offline', label: 'Offline Deterministic Rules (No External Calls)' },
                   { value: 'openai', label: 'OpenAI' },
@@ -211,16 +313,38 @@ export default function SettingsPage() {
                 >
                   Model Identifier
                 </label>
-                <input
-                  id="set-ai-model"
-                  type="text"
-                  value={form.aiModel}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, aiModel: e.target.value }))
-                  }
-                  placeholder="gpt-4o-mini / claude-3-5-sonnet-latest / gemini-2.0-flash"
-                  className="h-8.5 w-full rounded border border-[#E2E8F0] px-3 text-xs text-slate-800"
-                />
+                {detectedModels.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <select
+                      id="set-ai-model"
+                      value={form.aiModel}
+                      onChange={(e) =>
+                        setForm((p) => ({ ...p, aiModel: e.target.value }))
+                      }
+                      className="h-8.5 w-full rounded border border-[#E2E8F0] bg-white px-2.5 text-xs text-slate-800"
+                    >
+                      {!detectedModels.includes(form.aiModel) && form.aiModel && (
+                        <option value={form.aiModel}>{form.aiModel}</option>
+                      )}
+                      {detectedModels.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <input
+                    id="set-ai-model"
+                    type="text"
+                    value={form.aiModel}
+                    onChange={(e) =>
+                      setForm((p) => ({ ...p, aiModel: e.target.value }))
+                    }
+                    placeholder="gpt-4o-mini / claude-3-5-sonnet-latest / gemini-3.5-flash-lite"
+                    className="h-8.5 w-full rounded border border-[#E2E8F0] px-3 text-xs text-slate-800"
+                  />
+                )}
               </div>
 
               {form.aiProvider === 'custom' && (
@@ -254,19 +378,30 @@ export default function SettingsPage() {
                     API Key {form.hasAiApiKey ? '(Stored encrypted — leave blank to keep)' : '(Not set)'}
                   </span>
                 </label>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <input
                     id="set-ai-key"
                     type="password"
                     value={form.aiApiKey}
-                    onChange={(e) =>
-                      setForm((p) => ({ ...p, aiApiKey: e.target.value }))
-                    }
+                    onChange={(e) => handleApiKeyChange(e.target.value)}
                     placeholder={
-                      form.hasAiApiKey ? '••••••••••••••••••••' : 'Enter provider API key'
+                      form.hasAiApiKey ? '••••••••••••••••••••' : 'Paste API key (auto-detects provider & model)'
                     }
-                    className="h-8.5 flex-1 rounded border border-[#E2E8F0] px-3 text-xs text-slate-800"
+                    className="h-8.5 min-w-[220px] flex-1 rounded border border-[#E2E8F0] px-3 text-xs text-slate-800"
                   />
+                  <button
+                    type="button"
+                    onClick={() => handleDetectModels()}
+                    disabled={detecting || saving || (!form.aiApiKey.trim() && !form.hasAiApiKey)}
+                    className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-slate-50 px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {detecting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2563EB]" aria-hidden="true" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+                    )}
+                    {detecting ? 'Detecting...' : 'Detect Models'}
+                  </button>
                   {form.hasAiApiKey && (
                     <button
                       type="button"
@@ -278,6 +413,11 @@ export default function SettingsPage() {
                     </button>
                   )}
                 </div>
+                {detectionNotice && (
+                  <p className="mt-1.5 text-[11px] font-medium text-emerald-700">
+                    {detectionNotice}
+                  </p>
+                )}
               </div>
             </div>
 

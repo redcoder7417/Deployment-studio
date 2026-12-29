@@ -25,6 +25,13 @@ export default function AiAssistantPage() {
   const [comparisons, setComparisons] = useState([]);
 
   const [selectedJobId, setSelectedJobId] = useState(searchParams.get('jobId') || '');
+  const queryJobId = searchParams.get('jobId');
+
+  useEffect(() => {
+    if (queryJobId) {
+      setSelectedJobId(queryJobId);
+    }
+  }, [queryJobId]);
   const [selectedAnalysisId, setSelectedAnalysisId] = useState('');
   const [selectedComparisonId, setSelectedComparisonId] = useState('');
   const [rawErrorText, setRawErrorText] = useState('');

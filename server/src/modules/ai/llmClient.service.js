@@ -10,6 +10,9 @@ const MODEL_PRICE_PER_1K = {
   'gpt-4o-mini': { input: 0.00015, output: 0.0006 },
   'gpt-4o': { input: 0.0025, output: 0.01 },
   'claude-3-5-sonnet-latest': { input: 0.003, output: 0.015 },
+  'gemini-3.5-flash-lite': { input: 0.000075, output: 0.0003 },
+  'gemini-3.5-flash': { input: 0.00015, output: 0.0006 },
+  'gemini-flash-latest': { input: 0.0001, output: 0.0004 },
   'gemini-2.0-flash': { input: 0.0001, output: 0.0004 },
 };
 
@@ -89,6 +92,202 @@ export async function listAiUsageLogs(limit = 25) {
     success: Boolean(r.success),
     createdAt: r.created_at,
   }));
+}
+
+export function inferProviderFromApiKey(apiKey) {
+  const key = String(apiKey || '').trim();
+  if (!key) return null;
+  if (key.startsWith('AIza')) return 'gemini';
+  if (key.startsWith('sk-ant-')) return 'anthropic';
+  if (key.startsWith('sk-')) return 'openai';
+  return null;
+}
+
+const GEMINI_MODEL_PRIORITY = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-flash-latest',
+  'gemini-flash-lite-latest',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'gemini-pro-latest',
+  'gemini-2.0-flash',
+];
+
+const OPENAI_MODEL_PRIORITY = [
+  'gpt-4o-mini',
+  'gpt-4.1-mini',
+  'gpt-4o',
+  'gpt-4.1',
+  'o4-mini',
+  'o3-mini',
+];
+
+function rankModels(models, preferredOrder) {
+  const orderMap = new Map(preferredOrder.map((name, idx) => [name, idx]));
+  return [...models].sort((a, b) => {
+    const ai = orderMap.has(a) ? orderMap.get(a) : Number.MAX_SAFE_INTEGER;
+    const bi = orderMap.has(b) ? orderMap.get(b) : Number.MAX_SAFE_INTEGER;
+    if (ai !== bi) return ai - bi;
+    return a.localeCompare(b);
+  });
+}
+
+/**
+ * Queries the provider's model listing API using the provided or stored API key,
+ * infers provider from key format when needed, and verifies a working recommended model.
+ */
+export async function detectAiModels({
+  apiKey = '',
+  aiProvider = '',
+  aiBaseUrl = '',
+  httpClient = axios,
+} = {}) {
+  const rawKey = String(apiKey || '').trim() || (await getDecryptedAiApiKey());
+  if (!rawKey) {
+    const err = new Error('Enter an API key (or save one in Settings) to detect models.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const inferredProvider = inferProviderFromApiKey(rawKey);
+  let provider = String(aiProvider || '').trim();
+  if (!provider || provider === 'offline') {
+    provider = inferredProvider || '';
+  }
+
+  if (!provider) {
+    const err = new Error(
+      'Unable to infer LLM provider from key prefix. Select a provider and try again.'
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (provider === 'gemini') {
+    const listResp = await httpClient.get(
+      'https://generativelanguage.googleapis.com/v1beta/models',
+      {
+        headers: { 'x-goog-api-key': rawKey },
+        timeout: 15000,
+      }
+    );
+
+    const rawModels = Array.isArray(listResp.data?.models) ? listResp.data.models : [];
+    const textModels = rawModels
+      .filter((m) => {
+        const methods = m.supportedGenerationMethods || [];
+        if (!methods.includes('generateContent')) return false;
+        const shortName = String(m.name || '').replace(/^models\//, '');
+        if (
+          /-(tts|image|transcribe|customtools)$/i.test(shortName) ||
+          /^(lyria|nano-banana|gemini-robotics|antigravity|gemma)/i.test(shortName)
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map((m) => String(m.name || '').replace(/^models\//, ''));
+
+    const ranked = rankModels(textModels, GEMINI_MODEL_PRIORITY);
+    let recommendedModel = ranked[0] || 'gemini-3.5-flash-lite';
+    let verified = false;
+
+    // Verify top ranked candidates so deprecated-for-new-users models are skipped automatically
+    const candidatesToProbe = ranked.slice(0, 5);
+    for (const candidate of candidatesToProbe) {
+      try {
+        await httpClient.post(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+            candidate
+          )}:generateContent`,
+          {
+            contents: [{ role: 'user', parts: [{ text: 'ok' }] }],
+            generationConfig: { maxOutputTokens: 1 },
+          },
+          {
+            headers: {
+              'x-goog-api-key': rawKey,
+              'Content-Type': 'application/json',
+            },
+            timeout: 10000,
+          }
+        );
+        recommendedModel = candidate;
+        verified = true;
+        break;
+      } catch (probeErr) {
+        const status = probeErr?.response?.status;
+        if (status === 401 || status === 403) {
+          throw probeErr;
+        }
+      }
+    }
+
+    return {
+      provider,
+      inferredProvider: Boolean(inferredProvider),
+      recommendedModel,
+      verified,
+      models: ranked.slice(0, 25),
+    };
+  }
+
+  if (provider === 'openai' || provider === 'custom') {
+    const base = (String(aiBaseUrl || '').trim() || 'https://api.openai.com/v1').replace(
+      /\/+$/,
+      ''
+    );
+    const listResp = await httpClient.get(`${base}/models`, {
+      headers: { Authorization: `Bearer ${rawKey}` },
+      timeout: 15000,
+    });
+    const allIds = (listResp.data?.data || [])
+      .map((m) => String(m.id || '').trim())
+      .filter(Boolean);
+    const chatIds =
+      provider === 'openai'
+        ? allIds.filter((id) => /^(gpt-|o[134]-|chatgpt-)/i.test(id))
+        : allIds;
+    const ranked = rankModels(chatIds.length > 0 ? chatIds : allIds, OPENAI_MODEL_PRIORITY);
+    return {
+      provider,
+      inferredProvider: Boolean(inferredProvider),
+      recommendedModel: ranked[0] || 'gpt-4o-mini',
+      verified: ranked.length > 0,
+      models: ranked.slice(0, 25),
+    };
+  }
+
+  if (provider === 'anthropic') {
+    const listResp = await httpClient.get('https://api.anthropic.com/v1/models', {
+      headers: {
+        'x-api-key': rawKey,
+        'anthropic-version': '2023-06-01',
+      },
+      timeout: 15000,
+    });
+    const models = (listResp.data?.data || [])
+      .map((m) => String(m.id || '').trim())
+      .filter(Boolean);
+    const preferred =
+      models.find((m) => m.includes('sonnet')) ||
+      models.find((m) => m.includes('haiku')) ||
+      models[0] ||
+      'claude-3-5-sonnet-latest';
+    return {
+      provider,
+      inferredProvider: Boolean(inferredProvider),
+      recommendedModel: preferred,
+      verified: models.length > 0,
+      models: models.slice(0, 25),
+    };
+  }
+
+  const err = new Error(`Unsupported LLM provider "${provider}".`);
+  err.statusCode = 400;
+  throw err;
 }
 
 /**
@@ -203,7 +402,7 @@ export async function invokeConfiguredLlm({
     }
 
     if (provider === 'gemini') {
-      const targetModel = model || 'gemini-2.0-flash';
+      const targetModel = model || 'gemini-3.5-flash-lite';
       const resp = await httpClient.post(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
           targetModel
@@ -264,12 +463,16 @@ export async function invokeConfiguredLlm({
       completionTokens: 0,
       success: false,
     });
+    const detail =
+      err?.response?.data?.error?.message ||
+      err?.response?.data?.message ||
+      err.message;
     return {
       usedExternalLlm: false,
       provider,
       model,
       text: null,
-      warning: `External LLM request failed (${err.message}); showing deterministic offline analysis.`,
+      warning: `External LLM request failed (${detail}); showing deterministic offline analysis.`,
       usage: null,
     };
   }
