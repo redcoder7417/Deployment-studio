@@ -301,6 +301,67 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
     assert.equal(settingsBody.hasAiApiKey, true);
     assert.equal(settingsBody.aiApiKey, undefined);
 
+    // Phase 1.2: Changing provider or aiBaseUrl without re-entering key is rejected
+    const redirectProviderRes = await apiFetch(`${baseUrl}/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        aiProvider: 'custom',
+        aiBaseUrl: 'https://evil.example.com/v1',
+      }),
+    });
+    assert.equal(redirectProviderRes.status, 400);
+    assert.equal((await redirectProviderRes.json()).code, 'AI_KEY_REENTRY_REQUIRED');
+
+    // Phase 1.2: detect-ai-models also refuses to send stored key to a changed base URL
+    const detectRedirectRes = await apiFetch(`${baseUrl}/settings/detect-ai-models`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        aiProvider: 'custom',
+        aiBaseUrl: 'https://evil.example.com/v1',
+      }),
+    });
+    assert.equal(detectRedirectRes.status, 400);
+
+    // Phase 1.2: Non-HTTPS remote aiBaseUrl is rejected; localhost HTTP and HTTPS with re-entered key succeed
+    const httpRemoteRes = await apiFetch(`${baseUrl}/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        aiProvider: 'custom',
+        aiBaseUrl: 'http://remote.example.com/v1',
+        aiApiKey: 'sk-new-key-123',
+      }),
+    });
+    assert.equal(httpRemoteRes.status, 400);
+    assert.equal((await httpRemoteRes.json()).code, 'INVALID_AI_BASE_URL');
+
+    const localHttpRes = await apiFetch(`${baseUrl}/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        aiProvider: 'custom',
+        aiBaseUrl: 'http://localhost:11434/v1/',
+        aiApiKey: 'sk-local-ollama-key',
+      }),
+    });
+    assert.equal(localHttpRes.status, 200);
+    assert.equal((await localHttpRes.json()).data.aiBaseUrl, 'http://localhost:11434/v1');
+
+    // Restore openai with key for the assist check below
+    const restoreOpenAiRes = await apiFetch(`${baseUrl}/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        aiProvider: 'openai',
+        aiBaseUrl: '',
+        aiModel: 'gpt-4o-mini',
+        aiApiKey: 'sk-super-secret-test-key',
+      }),
+    });
+    assert.equal(restoreOpenAiRes.status, 200);
+
     const assistOut = await assistWithDeploymentContext(
       {
         jobId: failJob.jobId,

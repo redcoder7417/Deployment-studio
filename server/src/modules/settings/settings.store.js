@@ -1,8 +1,50 @@
 import env from '../../config/env.js';
 import { getDatabase } from '../../config/database.js';
 import { decryptSecret, encryptSecret } from '../../services/cryptoService.js';
+import { AppError } from '../../utils/AppError.js';
 
 const SETTINGS_KEY = 'workspace_config';
+
+export function normalizeAiBaseUrl(rawUrl) {
+  return String(rawUrl || '').trim().replace(/\/+$/, '');
+}
+
+const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+export function validateAiBaseUrl(rawUrl) {
+  const normalized = normalizeAiBaseUrl(rawUrl);
+  if (!normalized) return '';
+
+  let parsed;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    throw new AppError('AI Base URL must be a valid URL.', 400, 'INVALID_AI_BASE_URL');
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new AppError(
+      'AI Base URL must not contain embedded credentials.',
+      400,
+      'INVALID_AI_BASE_URL'
+    );
+  }
+
+  const isHttps = parsed.protocol === 'https:';
+  const isLocalHttp =
+    parsed.protocol === 'http:' &&
+    LOCALHOST_HOSTNAMES.has(parsed.hostname.toLowerCase());
+
+  if (!isHttps && !isLocalHttp) {
+    throw new AppError(
+      'AI Base URL must use HTTPS (plain HTTP is only allowed for localhost).',
+      400,
+      'INVALID_AI_BASE_URL'
+    );
+  }
+
+  return normalized;
+}
 
 const DEFAULT_SETTINGS = {
   defaultApiVersion: env.sfApiVersion || '62.0',
@@ -83,11 +125,28 @@ export async function updateWorkspaceSettings(patch = {}) {
   const existing = await getWorkspaceSettingsRaw();
   const now = new Date().toISOString();
 
+  const nextProvider =
+    patch.aiProvider !== undefined ? String(patch.aiProvider) : existing.aiProvider;
+  const rawNextBaseUrl =
+    patch.aiBaseUrl !== undefined ? patch.aiBaseUrl : existing.aiBaseUrl;
+  const nextBaseUrl = validateAiBaseUrl(rawNextBaseUrl);
+
+  const providerChanged = nextProvider !== (existing.aiProvider || 'offline');
+  const baseUrlChanged = nextBaseUrl !== normalizeAiBaseUrl(existing.aiBaseUrl);
+  const hasNewKey =
+    typeof patch.aiApiKey === 'string' && Boolean(patch.aiApiKey.trim());
+
   let encryptedAiApiKey = existing.encryptedAiApiKey || null;
   if (patch.clearAiApiKey === true) {
     encryptedAiApiKey = null;
-  } else if (typeof patch.aiApiKey === 'string' && patch.aiApiKey.trim()) {
+  } else if (hasNewKey) {
     encryptedAiApiKey = encryptSecret(patch.aiApiKey.trim());
+  } else if (encryptedAiApiKey && (providerChanged || baseUrlChanged)) {
+    throw new AppError(
+      'Changing the AI provider or base URL requires re-entering the API key (or clearing the stored key).',
+      400,
+      'AI_KEY_REENTRY_REQUIRED'
+    );
   }
 
   const next = {
@@ -107,18 +166,12 @@ export async function updateWorkspaceSettings(patch = {}) {
       patch.requireValidationBeforeProd !== undefined
         ? Boolean(patch.requireValidationBeforeProd)
         : existing.requireValidationBeforeProd,
-    aiProvider:
-      patch.aiProvider !== undefined
-        ? String(patch.aiProvider)
-        : existing.aiProvider,
+    aiProvider: nextProvider,
     aiModel:
       patch.aiModel !== undefined
         ? String(patch.aiModel).trim()
         : existing.aiModel,
-    aiBaseUrl:
-      patch.aiBaseUrl !== undefined
-        ? String(patch.aiBaseUrl).trim()
-        : existing.aiBaseUrl,
+    aiBaseUrl: nextBaseUrl,
     redactSensitiveMetadata:
       patch.redactSensitiveMetadata !== undefined
         ? Boolean(patch.redactSensitiveMetadata)

@@ -4,7 +4,10 @@ import { getDatabase } from '../../config/database.js';
 import {
   getDecryptedAiApiKey,
   getWorkspaceSettingsRaw,
+  normalizeAiBaseUrl,
+  validateAiBaseUrl,
 } from '../settings/settings.store.js';
+import { AppError } from '../../utils/AppError.js';
 import {
   createCancelledError,
   isOperationCancelledError,
@@ -151,7 +154,30 @@ export async function detectAiModels({
   signal = undefined,
 } = {}) {
   throwIfAborted(signal);
-  const rawKey = String(apiKey || '').trim() || (await getDecryptedAiApiKey());
+  const validatedBaseUrl = validateAiBaseUrl(aiBaseUrl);
+  const providedKey = String(apiKey || '').trim();
+  let rawKey = providedKey;
+
+  if (!rawKey) {
+    const existing = await getWorkspaceSettingsRaw();
+    const savedBaseUrl = normalizeAiBaseUrl(existing.aiBaseUrl);
+    const requestedProvider = String(aiProvider || '').trim();
+    const providerDiffers =
+      requestedProvider &&
+      requestedProvider !== 'offline' &&
+      requestedProvider !== existing.aiProvider;
+    const baseUrlDiffers = validatedBaseUrl !== savedBaseUrl;
+
+    if (existing.encryptedAiApiKey && (providerDiffers || baseUrlDiffers)) {
+      throw new AppError(
+        'Re-enter the API key before detecting models for a changed provider or base URL.',
+        400,
+        'AI_KEY_REENTRY_REQUIRED'
+      );
+    }
+    rawKey = await getDecryptedAiApiKey();
+  }
+
   if (!rawKey) {
     const err = new Error('Enter an API key (or save one in Settings) to detect models.');
     err.statusCode = 400;
@@ -244,10 +270,7 @@ export async function detectAiModels({
   }
 
   if (provider === 'openai' || provider === 'custom') {
-    const base = (String(aiBaseUrl || '').trim() || 'https://api.openai.com/v1').replace(
-      /\/+$/,
-      ''
-    );
+    const base = validatedBaseUrl || 'https://api.openai.com/v1';
     const listResp = await httpClient.get(`${base}/models`, {
       headers: { Authorization: `Bearer ${rawKey}` },
       timeout: 45000,
@@ -342,7 +365,8 @@ export async function invokeConfiguredLlm({
 
   try {
     if (provider === 'openai' || provider === 'custom') {
-      const base = (settings.aiBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+      const base =
+        validateAiBaseUrl(settings.aiBaseUrl) || 'https://api.openai.com/v1';
       const resp = await httpClient.post(
         `${base}/chat/completions`,
         {

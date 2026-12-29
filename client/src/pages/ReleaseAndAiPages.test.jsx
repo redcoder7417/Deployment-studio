@@ -387,4 +387,54 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
     await user.click(screen.getByRole('button', { name: 'Collapse AI Agent sidebar' }));
     expect(screen.queryByText('Workspace AI Agent')).not.toBeInTheDocument();
   });
+
+  it('SettingsPage requires re-entering API key when AI provider or base URL changes', async () => {
+    const user = userEvent.setup();
+    settingsService.getSettings.mockResolvedValue({
+      data: {
+        defaultApiVersion: '62.0',
+        defaultTestLevel: 'NoTestRun',
+        rollbackOnError: true,
+        requireValidationBeforeProd: true,
+        aiProvider: 'openai',
+        aiModel: 'gpt-4o-mini',
+        aiBaseUrl: '',
+        redactSensitiveMetadata: true,
+        hasAiApiKey: true,
+      },
+    });
+    settingsService.updateSettings.mockResolvedValue({
+      data: { aiProvider: 'custom', aiBaseUrl: 'https://gateway.example.com/v1', hasAiApiKey: true },
+    });
+
+    renderWithApp(<SettingsPage />);
+
+    const providerSelect = await screen.findByLabelText(/LLM Provider/i);
+    await user.selectOptions(providerSelect, 'custom');
+
+    const baseUrlInput = await screen.findByLabelText(/Custom OpenAI-Compatible Base URL/i);
+    await user.type(baseUrlInput, 'https://gateway.example.com/v1');
+
+    expect(
+      screen.getByText(/Provider or Base URL changed — re-enter your API key/i)
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Save Settings/i }));
+    expect(settingsService.updateSettings).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(/requires re-entering the API key/i)
+    ).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/API Key/i), 'sk-new-custom-key');
+    await user.click(screen.getByRole('button', { name: /Save Settings/i }));
+    await waitFor(() => {
+      expect(settingsService.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          aiProvider: 'custom',
+          aiBaseUrl: 'https://gateway.example.com/v1',
+          aiApiKey: 'sk-new-custom-key',
+        })
+      );
+    });
+  });
 });

@@ -30,6 +30,10 @@ function inferProviderFromKeyPrefix(key) {
   return null;
 }
 
+function normalizeBaseUrl(url) {
+  return String(url || '').trim().replace(/\/+$/, '');
+}
+
 export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -39,6 +43,11 @@ export default function SettingsPage() {
   const [errorMessage, setErrorMessage] = useState('');
   const [savedNotice, setSavedNotice] = useState('');
   const lastAutoDetectedKeyRef = useRef('');
+  const savedAiOriginRef = useRef({
+    aiProvider: 'offline',
+    aiBaseUrl: '',
+    hasAiApiKey: false,
+  });
 
   const [form, setForm] = useState({
     defaultApiVersion: '62.0',
@@ -58,6 +67,11 @@ export default function SettingsPage() {
       .getSettings()
       .then((res) => {
         const data = res.data || {};
+        savedAiOriginRef.current = {
+          aiProvider: data.aiProvider || 'offline',
+          aiBaseUrl: normalizeBaseUrl(data.aiBaseUrl),
+          hasAiApiKey: Boolean(data.hasAiApiKey),
+        };
         setForm((prev) => ({
           ...prev,
           ...data,
@@ -68,11 +82,25 @@ export default function SettingsPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  const requiresKeyReentry =
+    savedAiOriginRef.current.hasAiApiKey &&
+    form.hasAiApiKey &&
+    (form.aiProvider !== savedAiOriginRef.current.aiProvider ||
+      normalizeBaseUrl(form.aiBaseUrl) !== savedAiOriginRef.current.aiBaseUrl);
+
   const handleSave = async (e) => {
     e.preventDefault();
-    setSaving(true);
     setErrorMessage('');
     setSavedNotice('');
+
+    if (requiresKeyReentry && !form.aiApiKey.trim()) {
+      setErrorMessage(
+        'Changing the AI provider or base URL requires re-entering the API key (or clearing the stored key).'
+      );
+      return;
+    }
+
+    setSaving(true);
     try {
       const payload = {
         defaultApiVersion: form.defaultApiVersion,
@@ -86,7 +114,13 @@ export default function SettingsPage() {
         ...(form.aiApiKey.trim() ? { aiApiKey: form.aiApiKey.trim() } : {}),
       };
       const res = await settingsService.updateSettings(payload);
-      setForm((prev) => ({ ...prev, ...res.data, aiApiKey: '' }));
+      const nextData = res.data || {};
+      savedAiOriginRef.current = {
+        aiProvider: nextData.aiProvider ?? form.aiProvider,
+        aiBaseUrl: normalizeBaseUrl(nextData.aiBaseUrl ?? form.aiBaseUrl),
+        hasAiApiKey: Boolean(nextData.hasAiApiKey),
+      };
+      setForm((prev) => ({ ...prev, ...nextData, aiApiKey: '' }));
       setSavedNotice('Workspace settings saved securely.');
     } catch (err) {
       setErrorMessage(err.message || 'Failed to save settings.');
@@ -99,6 +133,12 @@ export default function SettingsPage() {
     const keyToUse =
       typeof overrideKey === 'string' ? overrideKey.trim() : form.aiApiKey.trim();
     const providerToUse = overrideProvider || form.aiProvider;
+    if (requiresKeyReentry && !keyToUse) {
+      setErrorMessage(
+        'Re-enter your API key before detecting models for a changed provider or base URL.'
+      );
+      return;
+    }
     setDetecting(true);
     setErrorMessage('');
     setDetectionNotice('');
@@ -131,8 +171,11 @@ export default function SettingsPage() {
   const handleApiKeyChange = (nextKey) => {
     const inferred = inferProviderFromKeyPrefix(nextKey);
     setForm((p) => {
-      const nextProvider = inferred || p.aiProvider;
+      // Preserve explicit 'custom' endpoint selection when user pastes an sk-* OpenAI-compatible key
+      const nextProvider =
+        p.aiProvider === 'custom' ? 'custom' : inferred || p.aiProvider;
       const shouldSwitchModel =
+        nextProvider !== 'custom' &&
         inferred &&
         inferred !== p.aiProvider &&
         (!p.aiModel || KNOWN_DEFAULT_MODELS.has(p.aiModel));
@@ -149,6 +192,7 @@ export default function SettingsPage() {
     const trimmed = nextKey.trim();
     if (
       inferred &&
+      form.aiProvider !== 'custom' &&
       trimmed.length >= 28 &&
       trimmed !== lastAutoDetectedKeyRef.current
     ) {
@@ -163,7 +207,12 @@ export default function SettingsPage() {
     setSavedNotice('');
     try {
       const res = await settingsService.updateSettings({ clearAiApiKey: true });
-      setForm((prev) => ({ ...prev, ...res.data, aiApiKey: '' }));
+      const nextData = res.data || {};
+      savedAiOriginRef.current = {
+        ...savedAiOriginRef.current,
+        hasAiApiKey: Boolean(nextData.hasAiApiKey),
+      };
+      setForm((prev) => ({ ...prev, ...nextData, aiApiKey: '' }));
       setSavedNotice('Stored LLM API key removed.');
     } catch (err) {
       setErrorMessage(err.message || 'Failed to remove stored API key.');
@@ -353,7 +402,7 @@ export default function SettingsPage() {
                     htmlFor="set-ai-base-url"
                     className="mb-1 block text-xs font-medium text-slate-600"
                   >
-                    Custom OpenAI-Compatible Base URL
+                    Custom OpenAI-Compatible Base URL (HTTPS required, except localhost)
                   </label>
                   <input
                     id="set-ai-base-url"
@@ -375,7 +424,12 @@ export default function SettingsPage() {
                 >
                   <KeyRound className="h-3.5 w-3.5 text-slate-500" />
                   <span>
-                    API Key {form.hasAiApiKey ? '(Stored encrypted — leave blank to keep)' : '(Not set)'}
+                    API Key{' '}
+                    {requiresKeyReentry
+                      ? '(Provider or Base URL changed — re-enter key)'
+                      : form.hasAiApiKey
+                        ? '(Stored encrypted — leave blank to keep)'
+                        : '(Not set)'}
                   </span>
                 </label>
                 <div className="flex flex-wrap gap-2">
@@ -416,6 +470,11 @@ export default function SettingsPage() {
                 {detectionNotice && (
                   <p className="mt-1.5 text-[11px] font-medium text-emerald-700">
                     {detectionNotice}
+                  </p>
+                )}
+                {requiresKeyReentry && !form.aiApiKey.trim() && (
+                  <p className="mt-1.5 text-[11px] font-medium text-amber-700">
+                    Provider or Base URL changed — re-enter your API key or click Clear Key before saving.
                   </p>
                 )}
               </div>
