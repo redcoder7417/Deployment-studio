@@ -11,6 +11,8 @@ import { findOrganizationByIdRaw } from '../../services/organizationStore.js';
 import { withOrgAuthRetry } from '../../services/salesforceAuthService.js';
 import { AppError } from '../../utils/AppError.js';
 import { getDeploymentPackageById } from '../packages/package.store.js';
+import { buildDestructiveChangesZipBase64, generateDestructiveChangesXml } from '../packages/packageXml.generator.js';
+import { validatePackageComponents } from '../packages/package.validator.js';
 import { getWorkspaceSettingsRaw } from '../settings/settings.store.js';
 import {
   appendDeploymentEvent,
@@ -404,6 +406,7 @@ async function executeDeploymentLifecycle({
   runTests,
   rollbackOnError,
   ignoreWarnings,
+  purgeOnDelete,
   allowMissingComponents,
   skipBackup,
   authRunner,
@@ -626,6 +629,7 @@ async function executeDeploymentLifecycle({
             runTests,
             rollbackOnError,
             ignoreWarnings,
+            purgeOnDelete: Boolean(purgeOnDelete),
             singlePackage: true,
           },
           apiVersion: effectiveApiVersion,
@@ -770,6 +774,20 @@ export async function startValidationOrDeployment(
     maxPolls = undefined,
   } = {}
 ) {
+  if (body.operationType === 'destructive') {
+    return startDestructiveDeployment(body, {
+      authRunner,
+      retrieveZipFn,
+      startDeployFn,
+      checkDeployStatusFn,
+      cancelDeployFn,
+      pollIntervalMs,
+      maxIntervalMs,
+      maxDurationMs,
+      maxPolls,
+    });
+  }
+
   const operationType =
     body.operationType === 'deployment' ? 'deployment' : 'validation';
   const checkOnly = operationType === 'validation' ? true : Boolean(body.checkOnly);
@@ -1152,6 +1170,232 @@ export async function rollbackDeploymentJob(
     restoredComponents: restorableComponents,
     createdComponentsNeedingDestructiveChange,
   };
+}
+
+/**
+ * Phase 4.3: Generates destructiveChanges.xml preview and required typed confirmation string.
+ */
+export async function previewDestructiveChanges(body = {}) {
+  const targetOrgId = body.targetOrgId;
+  if (!targetOrgId) {
+    throw new AppError('targetOrgId is required.', 400, 'VALIDATION_ERROR');
+  }
+  const targetOrg = await findOrganizationByIdRaw(targetOrgId);
+  if (!targetOrg) {
+    throw new AppError(`Target organization "${targetOrgId}" not found.`, 404, 'ORG_NOT_FOUND');
+  }
+
+  const { components: validComponents, duplicatesRemoved } =
+    validatePackageComponents(body.components || []);
+  const workspaceSettings = await getWorkspaceSettingsRaw();
+  const apiVersion =
+    body.apiVersion ||
+    targetOrg.apiVersionOverride ||
+    targetOrg.detectedApiVersion ||
+    workspaceSettings.defaultApiVersion ||
+    env.sfApiVersion;
+  const placement = body.placement === 'post' ? 'post' : 'pre';
+
+  const built = await buildDestructiveChangesZipBase64({
+    components: validComponents,
+    apiVersion,
+    placement,
+  });
+
+  return {
+    targetOrg: {
+      id: targetOrg.id,
+      name: targetOrg.name,
+      alias: targetOrg.alias,
+      environmentType: targetOrg.environmentType,
+    },
+    apiVersion,
+    placement,
+    destructiveFileName: built.destructiveFileName,
+    componentCount: validComponents.length,
+    duplicatesRemoved,
+    components: validComponents,
+    typesSummary: built.typesSummary,
+    packageXml: built.packageXml,
+    destructiveChangesXml: built.destructiveChangesXml,
+    requiredConfirmationText: `DELETE ${targetOrg.name}`,
+  };
+}
+
+/**
+ * Phase 4.3: Executes destructive deletion on target org via destructiveChanges.xml
+ * with mandatory typed confirmation and pre-delete target backup.
+ */
+export async function startDestructiveDeployment(
+  body = {},
+  {
+    authRunner = withOrgAuthRetry,
+    retrieveZipFn = retrievePackageZip,
+    startDeployFn = startDeploy,
+    checkDeployStatusFn = checkDeployStatus,
+    cancelDeployFn = cancelDeploy,
+    pollIntervalMs = env.deployPollInitialMs,
+    maxIntervalMs = env.deployPollMaxIntervalMs,
+    maxDurationMs = body.maxPollDurationMs ?? env.deployMaxDurationMs,
+    maxPolls = undefined,
+  } = {}
+) {
+  if (body.confirmDeploy !== true) {
+    throw new AppError(
+      'Explicit confirmation (confirmDeploy: true) is required for destructive changes.',
+      400,
+      'DEPLOY_CONFIRMATION_REQUIRED'
+    );
+  }
+  const targetOrgId = body.targetOrgId;
+  if (!targetOrgId) {
+    throw new AppError('targetOrgId is required.', 400, 'VALIDATION_ERROR');
+  }
+  const targetOrg = await findOrganizationByIdRaw(targetOrgId);
+  if (!targetOrg) {
+    throw new AppError(`Target organization "${targetOrgId}" not found.`, 404, 'ORG_NOT_FOUND');
+  }
+
+  const expectedPhrase = `DELETE ${targetOrg.name}`;
+  if (String(body.confirmDestructiveText || '').trim() !== expectedPhrase) {
+    throw new AppError(
+      `Typed destructive confirmation failed. Enter "${expectedPhrase}" exactly to proceed.`,
+      400,
+      'DESTRUCTIVE_CONFIRMATION_REQUIRED'
+    );
+  }
+
+  const { components: validComponents } = validatePackageComponents(
+    body.components || []
+  );
+
+  const workspaceSettings = await getWorkspaceSettingsRaw();
+  const effectiveApiVersion =
+    body.apiVersion ||
+    targetOrg.apiVersionOverride ||
+    targetOrg.detectedApiVersion ||
+    workspaceSettings.defaultApiVersion ||
+    env.sfApiVersion;
+  const placement = body.placement === 'post' ? 'post' : 'pre';
+
+  const testLevel =
+    body.testLevel ||
+    (targetOrg.environmentType === 'Production'
+      ? 'RunLocalTests'
+      : workspaceSettings.defaultTestLevel || 'NoTestRun');
+  if (!VALID_TEST_LEVELS.has(testLevel)) {
+    throw new AppError(`Invalid testLevel "${testLevel}".`, 400, 'VALIDATION_ERROR');
+  }
+
+  const runTests = Array.isArray(body.runTests)
+    ? body.runTests.map((t) => String(t).trim()).filter(Boolean)
+    : [];
+  if (testLevel === 'RunSpecifiedTests' && runTests.length === 0) {
+    throw new AppError(
+      'At least one test class name is required when testLevel is RunSpecifiedTests.',
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  const built = await buildDestructiveChangesZipBase64({
+    components: validComponents,
+    apiVersion: effectiveApiVersion,
+    placement,
+  });
+
+  const deploymentName =
+    String(body.deploymentName || '').trim() ||
+    `Destructive Delete on ${targetOrg.name} (${validComponents.length} items)`;
+
+  const job = await createDeploymentJob({
+    packageId: body.packageId || null,
+    packageName: null,
+    deploymentName,
+    sourceOrg: targetOrg,
+    targetOrg,
+    operationType: 'destructive',
+    checkOnly: false,
+    apiVersion: effectiveApiVersion,
+    packageHash: computePackageContentHash({
+      components: validComponents,
+      apiVersion: effectiveApiVersion,
+    }),
+    testLevel,
+    runTests,
+    rollbackOnError: true,
+    ignoreWarnings: Boolean(body.ignoreWarnings),
+    components: validComponents,
+    initiatedBy: body.initiatedBy || 'Deploy Studio User',
+  });
+
+  const runnerPromise = (async () => {
+    // Capture target backup before deleting if retrieveZipFn is available
+    if (!body.skipBackup) {
+      try {
+        await appendDeploymentEvent(
+          job.jobId,
+          'Backing Up Target Org',
+          `Backing up ${validComponents.length} component(s) before destructive deletion.`
+        );
+        const targetRetrieved = await authRunner(targetOrg.id, (creds) =>
+          retrieveZipFn({
+            instanceUrl: creds.instanceUrl,
+            accessToken: creds.accessToken,
+            components: validComponents,
+            apiVersion: effectiveApiVersion,
+            pollIntervalMs,
+            maxIntervalMs,
+            maxDurationMs,
+            maxPolls,
+          })
+        );
+        await saveDeploymentBackup({
+          jobId: job.jobId,
+          targetOrgId: targetOrg.id,
+          apiVersion: effectiveApiVersion,
+          backupZipBase64: targetRetrieved.zipFileBase64 || '',
+          existingComponents: validComponents,
+          missingOnTarget: [],
+        });
+      } catch (err) {
+        if (err.code !== 'SF_RETRIEVE_FAILED') {
+          throw err;
+        }
+      }
+    }
+
+    return executeDeploymentLifecycle({
+      jobId: job.jobId,
+      sourceOrgId: targetOrg.id,
+      targetOrgId: targetOrg.id,
+      components: validComponents,
+      apiVersion: effectiveApiVersion,
+      zipFileBase64: built.zipFileBase64,
+      checkOnly: false,
+      testLevel,
+      runTests,
+      rollbackOnError: true,
+      ignoreWarnings: Boolean(body.ignoreWarnings),
+      purgeOnDelete: Boolean(body.purgeOnDelete),
+      allowMissingComponents: false,
+      skipBackup: true,
+      authRunner,
+      startDeployFn,
+      checkDeployStatusFn,
+      cancelDeployFn,
+      pollIntervalMs,
+      maxIntervalMs,
+      maxDurationMs,
+      maxPolls,
+    });
+  })();
+
+  if (body.waitForCompletion === true) {
+    return runnerPromise;
+  }
+  runnerPromise.catch(() => {});
+  return job;
 }
 
 export async function getDeploymentJob(jobId) {

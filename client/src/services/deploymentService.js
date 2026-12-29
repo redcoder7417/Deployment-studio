@@ -77,6 +77,11 @@ const deploymentService = {
     return response.data;
   },
 
+  async previewDestructive(payload) {
+    const response = await api.post('/deployments/destructive-preview', payload);
+    return response.data;
+  },
+
   async getAnalytics() {
     const response = await api.get('/deployments/analytics');
     return response.data;

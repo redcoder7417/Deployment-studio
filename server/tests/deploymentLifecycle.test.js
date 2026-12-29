@@ -13,13 +13,16 @@ import {
   cancelDeploymentJob,
   getDeploymentBackupInfo,
   getDeploymentJob,
+  previewDestructiveChanges,
   resumePendingDeploymentJobs,
   rollbackDeploymentJob,
+  startDestructiveDeployment,
   startQuickDeploy,
   startValidationOrDeployment,
   syncDeploymentJobStatus,
   verifyRetrievedPackageCompleteness,
 } from '../src/modules/deployments/deployment.service.js';
+import JSZip from 'jszip';
 import {
   assessQuickDeployEligibility,
   createDeploymentJob,
@@ -941,5 +944,87 @@ test('Phase 4.2: Pre-deploy target backup captures prior ZIP, rollback restores 
     assert.deepEqual(rollbackRes.createdComponentsNeedingDestructiveChange, [
       { metadataType: 'ApexClass', fullName: 'BrandNewHelper' },
     ]);
+  });
+});
+
+test('Phase 4.3: Destructive changes generate destructiveChanges.xml ZIP, enforce typed confirmation, and pass purgeOnDelete', async () => {
+  await withTempDeployEnv(async () => {
+    const { tgt } = await seedOrgs();
+    const deleteComponents = [
+      { metadataType: 'ApexClass', fullName: 'ObsoleteHelper' },
+      { metadataType: 'CustomField', fullName: 'Account.Legacy_Code__c' },
+    ];
+
+    const preview = await previewDestructiveChanges({
+      targetOrgId: tgt.id,
+      components: deleteComponents,
+      placement: 'pre',
+    });
+    assert.equal(preview.destructiveFileName, 'destructiveChanges.xml');
+    assert.equal(preview.requiredConfirmationText, `DELETE ${tgt.name}`);
+    assert.match(preview.destructiveChangesXml, /<members>ObsoleteHelper<\/members>/);
+    assert.match(preview.destructiveChangesXml, /<name>ApexClass<\/name>/);
+
+    // Typed confirmation mismatch must fail
+    await assert.rejects(
+      () =>
+        startDestructiveDeployment({
+          targetOrgId: tgt.id,
+          confirmDeploy: true,
+          confirmDestructiveText: 'WRONG TEXT',
+          components: deleteComponents,
+        }),
+      (err) => err.code === 'DESTRUCTIVE_CONFIRMATION_REQUIRED'
+    );
+
+    let capturedZipBase64 = null;
+    let capturedOpts = null;
+    const delJob = await startDestructiveDeployment(
+      {
+        targetOrgId: tgt.id,
+        confirmDeploy: true,
+        confirmDestructiveText: `DELETE ${tgt.name}`,
+        purgeOnDelete: true,
+        components: deleteComponents,
+        skipBackup: true,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://tgt.my.salesforce.com', accessToken: 'tok' }),
+        startDeployFn: async ({ zipFileBase64, deployOptions }) => {
+          capturedZipBase64 = zipFileBase64;
+          capturedOpts = deployOptions;
+          return { asyncProcessId: '0AfDESTRUCT1', done: false };
+        },
+        checkDeployStatusFn: async () => ({
+          id: '0AfDESTRUCT1',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 2,
+          numberComponentErrors: 0,
+          numberTestsTotal: 0,
+          numberTestsCompleted: 0,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+
+    assert.equal(delJob.status, 'Succeeded');
+    assert.equal(delJob.operationType, 'destructive');
+    assert.equal(capturedOpts.purgeOnDelete, true);
+
+    const zip = await JSZip.loadAsync(Buffer.from(capturedZipBase64, 'base64'));
+    const pkgXml = await zip.file('package.xml').async('string');
+    const destrXml = await zip.file('destructiveChanges.xml').async('string');
+    assert.ok(!pkgXml.includes('ObsoleteHelper'));
+    assert.match(destrXml, /<members>ObsoleteHelper<\/members>/);
+    assert.match(destrXml, /<members>Account\.Legacy_Code__c<\/members>/);
   });
 });

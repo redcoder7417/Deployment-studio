@@ -37,6 +37,7 @@ vi.mock('../services/deploymentService', () => ({
     quickDeploy: vi.fn(),
     getBackupInfo: vi.fn(),
     rollbackJob: vi.fn(),
+    previewDestructive: vi.fn(),
     getAnalytics: vi.fn(),
   },
 }));
@@ -227,6 +228,64 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
       );
     });
     expect(await screen.findByText(/SF Async ID: 0AfDEP/i)).toBeInTheDocument();
+  });
+
+  it('DeploymentsPage supports Destructive Changes preview and typed confirmation', async () => {
+    const user = userEvent.setup();
+    deploymentService.previewDestructive.mockResolvedValue({
+      data: {
+        destructiveFileName: 'destructiveChanges.xml',
+        componentCount: 1,
+        requiredConfirmationText: 'DELETE Prod Org',
+        destructiveChangesXml: '<Package><types><members>OldClass</members><name>ApexClass</name></types></Package>',
+      },
+    });
+    deploymentService.startJob.mockResolvedValue({
+      data: {
+        jobId: 'job-del-1',
+        sfAsyncId: '0AfDEL1',
+        deploymentName: 'Destructive Delete',
+        status: 'Succeeded',
+        currentStage: 'Completed',
+        componentsDeployed: 1,
+        componentCount: 1,
+        componentsErrors: 0,
+        testsCompleted: 0,
+        testsTotal: 0,
+        testsFailed: 0,
+      },
+    });
+
+    renderWithApp(<DeploymentsPage />);
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /Destructive Changes/i })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('tab', { name: /Destructive Changes/i }));
+    await user.type(screen.getByLabelText(/Components to Delete/i), 'ApexClass:OldClass');
+    await user.click(screen.getByRole('button', { name: /Preview destructiveChanges\.xml/i }));
+
+    expect(await screen.findByText(/<members>OldClass<\/members>/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Delete Metadata/i }));
+    const confirmBtn = screen.getByRole('button', { name: /Confirm & Delete/i });
+    expect(confirmBtn).toBeDisabled();
+
+    await user.click(screen.getByRole('checkbox', { name: /I confirm this destructive deletion/i }));
+    expect(confirmBtn).toBeDisabled();
+
+    await user.type(screen.getByLabelText(/Type DELETE Prod Org/i), 'DELETE Prod Org');
+    expect(confirmBtn).toBeEnabled();
+    await user.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(deploymentService.startJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operationType: 'destructive',
+          confirmDestructiveText: 'DELETE Prod Org',
+        })
+      );
+    });
   });
 
   it('ProcessMonitorPage and DeploymentTrackerPage render persisted jobs and export Excel', async () => {

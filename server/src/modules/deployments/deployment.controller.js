@@ -4,6 +4,7 @@ import {
   getDeploymentBackupInfo,
   getDeploymentJob,
   listDeployments,
+  previewDestructiveChanges,
   rollbackDeploymentJob,
   startQuickDeploy,
   startValidationOrDeployment,
@@ -14,6 +15,15 @@ export async function startDeploymentHandler(req, res, next) {
   try {
     const job = await startValidationOrDeployment(req.body);
     res.status(201).json({ success: true, data: job });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function previewDestructiveHandler(req, res, next) {
+  try {
+    const preview = await previewDestructiveChanges(req.body || {});
+    res.json({ success: true, data: preview });
   } catch (error) {
     next(error);
   }

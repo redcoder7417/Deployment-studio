@@ -5,6 +5,7 @@ import {
   getBackupInfoHandler,
   getDeploymentHandler,
   listDeploymentsHandler,
+  previewDestructiveHandler,
   quickDeployHandler,
   rollbackDeploymentHandler,
   startDeploymentHandler,
@@ -14,6 +15,7 @@ import {
 const router = Router();
 
 router.get('/analytics', getAnalyticsHandler);
+router.post('/destructive-preview', previewDestructiveHandler);
 router.post('/', startDeploymentHandler);
 router.get('/', listDeploymentsHandler);
 router.get('/:jobId', getDeploymentHandler);

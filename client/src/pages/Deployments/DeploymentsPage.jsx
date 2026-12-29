@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Rocket,
+  Trash2,
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import { isCancelledError } from '../../services/api';
@@ -53,6 +54,15 @@ export default function DeploymentsPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeJob, setActiveJob] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
+
+  // Feature 3: Destructive Changes state
+  const [deployMode, setDeployMode] = useState('standard'); // 'standard' | 'destructive'
+  const [destructiveInput, setDestructiveInput] = useState('');
+  const [destructivePlacement, setDestructivePlacement] = useState('pre');
+  const [purgeOnDelete, setPurgeOnDelete] = useState(false);
+  const [destructivePreview, setDestructivePreview] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [typedDestructiveConfirm, setTypedDestructiveConfirm] = useState('');
 
   useEffect(() => {
     if (!backendConnected) return;
@@ -168,14 +178,56 @@ export default function DeploymentsPage() {
     [connectedOrgs]
   );
 
+  const parsedDestructiveComponents = useMemo(() => {
+    const out = [];
+    for (const rawLine of destructiveInput.split(/[\n,]+/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const colonIdx = line.indexOf(':');
+      if (colonIdx <= 0) continue;
+      const metadataType = line.slice(0, colonIdx).trim();
+      const fullName = line.slice(colonIdx + 1).trim();
+      if (metadataType && fullName) {
+        out.push({ metadataType, fullName });
+      }
+    }
+    return out;
+  }, [destructiveInput]);
+
   const canDeploy =
-    Boolean(sourceOrgId) &&
-    Boolean(targetOrgId) &&
-    sourceOrgId !== targetOrgId &&
-    ((usingDraft && hasDraft) || (!usingDraft && Boolean(selectedSource)));
+    deployMode === 'destructive'
+      ? Boolean(targetOrgId) && parsedDestructiveComponents.length > 0
+      : Boolean(sourceOrgId) &&
+        Boolean(targetOrgId) &&
+        sourceOrgId !== targetOrgId &&
+        ((usingDraft && hasDraft) || (!usingDraft && Boolean(selectedSource)));
+
+  const handlePreviewDestructive = async () => {
+    if (!targetOrgId || parsedDestructiveComponents.length === 0) return;
+    setPreviewLoading(true);
+    setErrorMessage('');
+    try {
+      const res = await deploymentService.previewDestructive({
+        targetOrgId,
+        components: parsedDestructiveComponents,
+        placement: destructivePlacement,
+      });
+      setDestructivePreview(res.data);
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to generate destructive changes preview.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const expectedDestructiveText = targetOrg ? `DELETE ${targetOrg.name}` : '';
+  const destructiveConfirmValid =
+    deployMode !== 'destructive' ||
+    (expectedDestructiveText &&
+      typedDestructiveConfirm.trim() === expectedDestructiveText);
 
   const handleConfirmAndDeploy = async () => {
-    if (!canDeploy || !confirmChecked) return;
+    if (!canDeploy || !confirmChecked || !destructiveConfirmValid) return;
     setIsSubmitting(true);
     setErrorMessage('');
     try {
@@ -183,37 +235,59 @@ export default function DeploymentsPage() {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
-      const payload = {
-        deploymentName: deploymentName.trim() || undefined,
-        sourceOrgId,
-        targetOrgId,
-        operationType: 'deployment',
-        checkOnly: false,
-        confirmDeploy: true,
-        testLevel,
-        runTests,
-        rollbackOnError,
-        ignoreWarnings,
-        ...(usingDraft
+      const payload =
+        deployMode === 'destructive'
           ? {
-              components: packageDraft.components.map((c) => ({
-                metadataType: c.metadataType,
-                fullName: c.fullName,
-              })),
+              deploymentName: deploymentName.trim() || undefined,
+              targetOrgId,
+              operationType: 'destructive',
+              confirmDeploy: true,
+              confirmDestructiveText: typedDestructiveConfirm.trim(),
+              placement: destructivePlacement,
+              purgeOnDelete,
+              testLevel,
+              runTests,
+              ignoreWarnings,
+              components: parsedDestructiveComponents,
             }
-          : { packageId: selectedSource }),
-      };
+          : {
+              deploymentName: deploymentName.trim() || undefined,
+              sourceOrgId,
+              targetOrgId,
+              operationType: 'deployment',
+              checkOnly: false,
+              confirmDeploy: true,
+              testLevel,
+              runTests,
+              rollbackOnError,
+              ignoreWarnings,
+              ...(usingDraft
+                ? {
+                    components: packageDraft.components.map((c) => ({
+                      metadataType: c.metadataType,
+                      fullName: c.fullName,
+                    })),
+                  }
+                : { packageId: selectedSource }),
+            };
 
       const res = await executeTracked(
         {
-          title: 'Executing Salesforce Deployment',
-          stage: 'Packaging and submitting deployment to target organization...',
+          title:
+            deployMode === 'destructive'
+              ? 'Executing Destructive Changes'
+              : 'Executing Salesforce Deployment',
+          stage:
+            deployMode === 'destructive'
+              ? 'Submitting destructiveChanges.xml to target organization...'
+              : 'Packaging and submitting deployment to target organization...',
         },
         () => deploymentService.startJob(payload)
       );
       setActiveJob(res.data);
       setConfirmOpen(false);
       setConfirmChecked(false);
+      setTypedDestructiveConfirm('');
       refreshDeployments?.();
     } catch (err) {
       if (isCancelledError(err)) {
@@ -271,38 +345,149 @@ export default function DeploymentsPage() {
       ) : (
         <>
           <div className="stitch-glass-panel mb-5 p-5">
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-              <div className="md:col-span-4">
-                <FilterDropdown
-                  id="dep-exec-package"
-                  label="Package / Draft"
-                  value={selectedSource}
-                  onChange={setSelectedSource}
-                  placeholder={inputOptions.length === 0 ? 'No packages or draft' : undefined}
-                  options={inputOptions}
-                />
-              </div>
-
-              <div className="md:col-span-4">
-                <FilterDropdown
-                  id="dep-exec-source"
-                  label="Source Organization"
-                  value={sourceOrgId}
-                  onChange={setSourceOrgId}
-                  options={orgOptions}
-                />
-              </div>
-
-              <div className="md:col-span-4">
-                <FilterDropdown
-                  id="dep-exec-target"
-                  label="Target Organization"
-                  value={targetOrgId}
-                  onChange={setTargetOrgId}
-                  options={orgOptions}
-                />
-              </div>
+            <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-[#C3C6D7]/50 pb-3" role="tablist" aria-label="Deployment mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={deployMode === 'standard'}
+                onClick={() => setDeployMode('standard')}
+                className={`inline-flex items-center gap-1.5 rounded-[10px] px-3.5 py-2 text-xs font-semibold transition-all ${
+                  deployMode === 'standard'
+                    ? 'bg-[#004AC6] text-white shadow-sm shadow-[#2563EB]/25'
+                    : 'border border-[#C3C6D7]/70 bg-white text-[#434655] hover:bg-[#F3F3FE]'
+                }`}
+              >
+                <Rocket className="h-3.5 w-3.5" aria-hidden="true" />
+                Standard Deployment
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={deployMode === 'destructive'}
+                onClick={() => setDeployMode('destructive')}
+                className={`inline-flex items-center gap-1.5 rounded-[10px] px-3.5 py-2 text-xs font-semibold transition-all ${
+                  deployMode === 'destructive'
+                    ? 'bg-[#BA1A1A] text-white shadow-sm shadow-[#BA1A1A]/25'
+                    : 'border border-[#C3C6D7]/70 bg-white text-[#BA1A1A] hover:bg-[#FFDAD6]/30'
+                }`}
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Destructive Changes
+              </button>
             </div>
+
+            {deployMode === 'standard' ? (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                <div className="md:col-span-4">
+                  <FilterDropdown
+                    id="dep-exec-package"
+                    label="Package / Draft"
+                    value={selectedSource}
+                    onChange={setSelectedSource}
+                    placeholder={inputOptions.length === 0 ? 'No packages or draft' : undefined}
+                    options={inputOptions}
+                  />
+                </div>
+
+                <div className="md:col-span-4">
+                  <FilterDropdown
+                    id="dep-exec-source"
+                    label="Source Organization"
+                    value={sourceOrgId}
+                    onChange={setSourceOrgId}
+                    options={orgOptions}
+                  />
+                </div>
+
+                <div className="md:col-span-4">
+                  <FilterDropdown
+                    id="dep-exec-target"
+                    label="Target Organization"
+                    value={targetOrgId}
+                    onChange={setTargetOrgId}
+                    options={orgOptions}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                  <div className="md:col-span-4">
+                    <FilterDropdown
+                      id="dep-exec-target"
+                      label="Target Organization to Delete From"
+                      value={targetOrgId}
+                      onChange={setTargetOrgId}
+                      options={orgOptions}
+                    />
+                  </div>
+                  <div className="md:col-span-4">
+                    <FilterDropdown
+                      id="dep-destructive-placement"
+                      label="Manifest Placement"
+                      value={destructivePlacement}
+                      onChange={setDestructivePlacement}
+                      options={[
+                        { value: 'pre', label: 'destructiveChanges.xml (Pre-Deploy)' },
+                        { value: 'post', label: 'destructiveChangesPost.xml (Post-Deploy)' },
+                      ]}
+                    />
+                  </div>
+                  <div className="flex items-end md:col-span-4">
+                    <button
+                      type="button"
+                      disabled={!canDeploy || previewLoading}
+                      onClick={handlePreviewDestructive}
+                      className="stitch-btn-secondary w-full text-xs"
+                    >
+                      {previewLoading ? 'Generating Preview...' : 'Preview destructiveChanges.xml'}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label
+                    htmlFor="dep-destructive-components"
+                    className="mb-1 block text-xs font-medium text-slate-600"
+                  >
+                    Components to Delete (<code className="font-mono">MetadataType:FullName</code>, one per line or comma-separated)
+                  </label>
+                  <textarea
+                    id="dep-destructive-components"
+                    rows={3}
+                    value={destructiveInput}
+                    onChange={(e) => {
+                      setDestructiveInput(e.target.value);
+                      setDestructivePreview(null);
+                    }}
+                    placeholder={'ApexClass:LegacyHelper\nCustomField:Account.Deprecated_Flag__c'}
+                    className="w-full rounded border border-[#E2E8F0] bg-white p-2.5 font-mono text-xs text-slate-800"
+                  />
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={purgeOnDelete}
+                    onChange={(e) => setPurgeOnDelete(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#BA1A1A]"
+                  />
+                  <span>Purge on Delete (skip Recycle Bin where supported)</span>
+                </label>
+
+                {destructivePreview && (
+                  <div className="rounded border border-red-200 bg-slate-950 p-3 text-xs text-slate-100">
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] text-red-300">
+                      <span className="font-mono font-semibold">
+                        {destructivePreview.destructiveFileName} ({destructivePreview.componentCount} component(s))
+                      </span>
+                      <span>Confirm phrase: {destructivePreview.requiredConfirmationText}</span>
+                    </div>
+                    <pre className="max-h-40 overflow-auto font-mono text-[11px] leading-5">
+                      {destructivePreview.destructiveChangesXml}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="mt-3 grid grid-cols-1 gap-3 border-t border-[#E2E8F0] pt-3 md:grid-cols-12 md:items-end">
               <div className="md:col-span-4">
@@ -360,13 +545,27 @@ export default function DeploymentsPage() {
                   type="button"
                   onClick={() => {
                     setConfirmChecked(false);
+                    setTypedDestructiveConfirm('');
                     setConfirmOpen(true);
                   }}
                   disabled={!canDeploy || isSubmitting}
-                  className="stitch-btn-primary w-full"
+                  className={
+                    deployMode === 'destructive'
+                      ? 'stitch-btn-destructive w-full'
+                      : 'stitch-btn-primary w-full'
+                  }
                 >
-                  <Rocket className="h-4 w-4" aria-hidden="true" />
-                  Deploy Package
+                  {deployMode === 'destructive' ? (
+                    <>
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      Delete Metadata
+                    </>
+                  ) : (
+                    <>
+                      <Rocket className="h-4 w-4" aria-hidden="true" />
+                      Deploy Package
+                    </>
+                  )}
                 </button>
               </div>
             </div>
@@ -513,10 +712,18 @@ export default function DeploymentsPage() {
             <button
               type="button"
               onClick={handleConfirmAndDeploy}
-              disabled={!confirmChecked || isSubmitting}
-              className="stitch-btn-primary"
+              disabled={!confirmChecked || !destructiveConfirmValid || isSubmitting}
+              className={
+                deployMode === 'destructive'
+                  ? 'stitch-btn-destructive'
+                  : 'stitch-btn-primary'
+              }
             >
-              {isSubmitting ? 'Deploying...' : 'Confirm & Deploy'}
+              {isSubmitting
+                ? 'Submitting...'
+                : deployMode === 'destructive'
+                  ? 'Confirm & Delete'
+                  : 'Confirm & Deploy'}
             </button>
           </>
         }
@@ -543,9 +750,29 @@ export default function DeploymentsPage() {
               className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-[#2563EB]"
             />
             <span>
-              I confirm this deployment to {targetOrg?.name} and want Deploy Studio to submit the Metadata API deploy job.
+              I confirm this {deployMode === 'destructive' ? 'destructive deletion on' : 'deployment to'}{' '}
+              {targetOrg?.name} and want Deploy Studio to submit the Metadata API deploy job.
             </span>
           </label>
+
+          {deployMode === 'destructive' && (
+            <div>
+              <label
+                htmlFor="dep-confirm-destructive-text"
+                className="mb-1 block text-xs font-semibold text-red-800"
+              >
+                Type <code className="rounded bg-red-50 px-1 font-mono">{expectedDestructiveText}</code> to confirm permanent deletion:
+              </label>
+              <input
+                id="dep-confirm-destructive-text"
+                type="text"
+                value={typedDestructiveConfirm}
+                onChange={(e) => setTypedDestructiveConfirm(e.target.value)}
+                placeholder={expectedDestructiveText}
+                className="h-9 w-full rounded border border-red-300 bg-white px-3 font-mono text-xs text-slate-900 focus:border-[#BA1A1A] focus:outline-none"
+              />
+            </div>
+          )}
         </div>
       </Modal>
     </div>
