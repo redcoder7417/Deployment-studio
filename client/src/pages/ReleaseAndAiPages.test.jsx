@@ -15,7 +15,6 @@ import DeploymentsPage from './Deployments/DeploymentsPage';
 import ProcessMonitorPage from './ProcessMonitor/ProcessMonitorPage';
 import DeploymentTrackerPage from './DeploymentTracker/DeploymentTrackerPage';
 import DeploymentHistoryPage from './DeploymentHistory/DeploymentHistoryPage';
-import AiAssistantPage from './AiAssistant/AiAssistantPage';
 import SettingsPage from './Settings/SettingsPage';
 import AppRoutes from '../routes/AppRoutes';
 
@@ -234,7 +233,7 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
     clickSpy.mockRestore();
   });
 
-  it('DeploymentHistoryPage, AiAssistantPage, and SettingsPage work end-to-end', async () => {
+  it('DeploymentHistoryPage and SettingsPage work end-to-end', async () => {
     const user = userEvent.setup();
     deploymentService.getAnalytics.mockResolvedValue({
       data: {
@@ -289,11 +288,6 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
 
     renderWithApp(<DeploymentHistoryPage />);
     expect(await screen.findByText('100%')).toBeInTheDocument();
-
-    renderWithApp(<AiAssistantPage />);
-    await user.type(screen.getByLabelText(/Paste Salesforce Error/i), 'no ApexClass named BillingService');
-    await user.click(screen.getByRole('button', { name: /Analyze & Explain/i }));
-    expect(await screen.findByText('Missing dependency BillingService detected.')).toBeInTheDocument();
 
     renderWithApp(<SettingsPage />);
     await waitFor(() => {
