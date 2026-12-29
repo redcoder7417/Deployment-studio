@@ -99,11 +99,13 @@ export default function RiskValidationPage() {
     }
   }, [connectedOrgs, sourceOrgId, targetOrgId, packageDraft.sourceOrgId, packageDraft.targetOrgId]);
 
-  // Poll active validation job if still running
+  // Poll active validation job if still running or cancelling
   useEffect(() => {
     if (
       !validationJob?.jobId ||
-      (validationJob.status !== 'Queued' && validationJob.status !== 'Running')
+      (validationJob.status !== 'Queued' &&
+        validationJob.status !== 'Running' &&
+        validationJob.status !== 'Cancelling')
     ) {
       return undefined;
     }

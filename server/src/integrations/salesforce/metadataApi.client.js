@@ -21,9 +21,11 @@ import {
   toArray,
 } from './salesforceXml.service.js';
 
-const DEFAULT_POLL_INTERVAL_MS = 1500;
-const DEFAULT_MAX_POLLS = 180;
 const DEFAULT_SOAP_TIMEOUT_MS = 180000;
+
+function nextBackoffDelay(currentMs, maxIntervalMs) {
+  return Math.min(Math.max(Math.round(currentMs * 1.5), 1), maxIntervalMs);
+}
 
 async function postSoapRequest({
   instanceUrl,
@@ -284,7 +286,7 @@ export async function checkRetrieveStatus({
 }
 
 /**
- * Submits retrieve(), polls checkRetrieveStatus() with bounded retries,
+ * Submits retrieve(), polls checkRetrieveStatus() with backoff and configurable upper limit,
  * and safely extracts the returned ZIP archive.
  */
 export async function retrieveAndExtract({
@@ -294,8 +296,10 @@ export async function retrieveAndExtract({
   fullNames,
   apiVersion = env.sfApiVersion,
   httpClient = axios,
-  pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
-  maxPolls = DEFAULT_MAX_POLLS,
+  pollIntervalMs = env.retrievePollInitialMs,
+  maxIntervalMs = env.retrievePollMaxIntervalMs,
+  maxDurationMs = env.retrieveMaxDurationMs,
+  maxPolls = undefined,
   onProgress,
   signal,
 }) {
@@ -313,7 +317,11 @@ export async function retrieveAndExtract({
   onProgress?.('Waiting for Salesforce');
 
   let statusResult = null;
-  for (let attempt = 1; attempt <= maxPolls; attempt += 1) {
+  const deadline = Date.now() + Math.max(Number(maxDurationMs) || env.retrieveMaxDurationMs, 100);
+  const effectiveMaxInterval = Math.max(Number(maxIntervalMs) || pollIntervalMs, pollIntervalMs);
+  let currentDelay = Math.max(Number(pollIntervalMs) || 1, 1);
+
+  for (let attempt = 1; maxPolls === undefined || attempt <= maxPolls; attempt += 1) {
     if (signal?.aborted) {
       throw new AppError(
         'Metadata retrieval cancelled.',
@@ -336,9 +344,16 @@ export async function retrieveAndExtract({
       break;
     }
 
-    if (attempt < maxPolls) {
-      await sleep(pollIntervalMs, signal);
+    if (maxPolls !== undefined && attempt >= maxPolls) {
+      break;
     }
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      break;
+    }
+
+    await sleep(Math.min(currentDelay, remainingMs), signal);
+    currentDelay = nextBackoffDelay(currentDelay, effectiveMaxInterval);
   }
 
   if (!statusResult || !statusResult.done) {
@@ -380,8 +395,10 @@ export async function retrievePackageZip({
   components,
   apiVersion = env.sfApiVersion,
   httpClient = axios,
-  pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
-  maxPolls = DEFAULT_MAX_POLLS,
+  pollIntervalMs = env.retrievePollInitialMs,
+  maxIntervalMs = env.retrievePollMaxIntervalMs,
+  maxDurationMs = env.retrieveMaxDurationMs,
+  maxPolls = undefined,
   onProgress,
   signal,
 }) {
@@ -405,7 +422,11 @@ export async function retrievePackageZip({
   }
 
   let statusResult = null;
-  for (let attempt = 1; attempt <= maxPolls; attempt += 1) {
+  const deadline = Date.now() + Math.max(Number(maxDurationMs) || env.retrieveMaxDurationMs, 100);
+  const effectiveMaxInterval = Math.max(Number(maxIntervalMs) || pollIntervalMs, pollIntervalMs);
+  let currentDelay = Math.max(Number(pollIntervalMs) || 1, 1);
+
+  for (let attempt = 1; maxPolls === undefined || attempt <= maxPolls; attempt += 1) {
     statusResult = await checkRetrieveStatus({
       instanceUrl,
       accessToken,
@@ -416,7 +437,11 @@ export async function retrievePackageZip({
       signal,
     });
     if (statusResult.done) break;
-    if (attempt < maxPolls) await sleep(pollIntervalMs, signal);
+    if (maxPolls !== undefined && attempt >= maxPolls) break;
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
+    await sleep(Math.min(currentDelay, remainingMs), signal);
+    currentDelay = nextBackoffDelay(currentDelay, effectiveMaxInterval);
   }
 
   if (!statusResult || !statusResult.done) {
@@ -442,6 +467,7 @@ export async function retrievePackageZip({
     asyncProcessId: statusResult.id,
     zipFileBase64: statusResult.zipFile,
     files: extracted.files,
+    fileProperties: statusResult.fileProperties || [],
     totalBytes: extracted.totalBytes,
     messages: statusResult.messages,
   };

@@ -171,6 +171,15 @@ async function startInProcessBackend() {
     httpServer.once('error', reject);
     httpServer.listen(serverPort, '127.0.0.1', resolve);
   });
+
+  const deployMod = await import(
+    pathToFileURL(
+      path.join(serverRoot, 'src', 'modules', 'deployments', 'deployment.service.js')
+    ).href
+  );
+  deployMod.resumePendingDeploymentJobs().catch((err) => {
+    console.warn('[Deploy Studio] Desktop startup job resume skipped:', err?.message || err);
+  });
 }
 
 function stopInProcessBackend() {

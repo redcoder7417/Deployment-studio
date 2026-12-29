@@ -4,6 +4,7 @@ import env from './config/env.js';
 import { getApiAuthToken } from './config/apiSecurity.js';
 import app from './app.js';
 import { hasConfiguredMasterKey } from './services/cryptoService.js';
+import { resumePendingDeploymentJobs } from './modules/deployments/deployment.service.js';
 
 if (!hasConfiguredMasterKey()) {
   console.error(
@@ -48,6 +49,9 @@ app.listen(env.port, env.host, () => {
   console.log(
     `Deploy Studio API server listening on http://${env.host}:${env.port}/api`
   );
+  resumePendingDeploymentJobs().catch((err) => {
+    console.warn('[Deploy Studio] Startup job resume skipped:', err?.message || err);
+  });
 });
 
 process.once('SIGINT', () => {

@@ -332,6 +332,13 @@ function initializeSchema(db) {
   if (!invColNames.has('created_by')) {
     db.exec('ALTER TABLE metadata_inventory ADD COLUMN created_by TEXT');
   }
+
+  // Ensure api_version column exists on pre-existing deployment_jobs databases
+  const jobCols = db.prepare('PRAGMA table_info(deployment_jobs)').all();
+  const jobColNames = new Set(jobCols.map((c) => c.name));
+  if (!jobColNames.has('api_version')) {
+    db.exec('ALTER TABLE deployment_jobs ADD COLUMN api_version TEXT');
+  }
 }
 
 export function getDatabase() {

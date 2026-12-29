@@ -28,6 +28,27 @@ const env = {
     process.env.SF_CALLBACK_URL ||
     'http://localhost:5000/api/organizations/oauth/callback',
   sfApiVersion: process.env.SF_API_VERSION || '62.0',
+  deployPollInitialMs: Math.max(Number(process.env.DEPLOY_POLL_INITIAL_MS) || 2000, 10),
+  deployPollMaxIntervalMs: Math.max(
+    Number(process.env.DEPLOY_POLL_MAX_INTERVAL_MS) || 15000,
+    10
+  ),
+  deployMaxDurationMs: Math.max(
+    Number(process.env.DEPLOY_MAX_DURATION_MS) || 60 * 60 * 1000,
+    1000
+  ),
+  retrievePollInitialMs: Math.max(
+    Number(process.env.RETRIEVE_POLL_INITIAL_MS) || 1500,
+    10
+  ),
+  retrievePollMaxIntervalMs: Math.max(
+    Number(process.env.RETRIEVE_POLL_MAX_INTERVAL_MS) || 10000,
+    10
+  ),
+  retrieveMaxDurationMs: Math.max(
+    Number(process.env.RETRIEVE_MAX_DURATION_MS) || 30 * 60 * 1000,
+    1000
+  ),
   dataFilePath: path.join(dataDir, 'organizations.json'),
   dbFilePath: path.join(dataDir, 'deploy-studio.db'),
 };

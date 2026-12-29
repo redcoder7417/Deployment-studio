@@ -51,7 +51,13 @@ export default function ProcessMonitorPage() {
   }, [statusFilter]);
 
   const hasActive = useMemo(
-    () => jobs.some((j) => j.status === 'Queued' || j.status === 'Running'),
+    () =>
+      jobs.some(
+        (j) =>
+          j.status === 'Queued' ||
+          j.status === 'Running' ||
+          j.status === 'Cancelling'
+      ),
     [jobs]
   );
 
@@ -201,7 +207,15 @@ export default function ProcessMonitorPage() {
           value={statusFilter}
           onChange={setStatusFilter}
           placeholder="All Process Statuses"
-          options={['Queued', 'Running', 'Succeeded', 'Failed', 'Cancelled']}
+          options={[
+            'Queued',
+            'Running',
+            'Cancelling',
+            'Unknown',
+            'Succeeded',
+            'Failed',
+            'Cancelled',
+          ]}
           className="w-52"
         />
         <span className="text-xs text-slate-500">

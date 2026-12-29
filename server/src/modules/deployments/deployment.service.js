@@ -1,3 +1,4 @@
+import path from 'node:path';
 import env from '../../config/env.js';
 import {
   cancelDeploy,
@@ -15,6 +16,7 @@ import {
   createDeploymentJob,
   getDeploymentJobById,
   listDeploymentJobs,
+  listIncompleteDeploymentJobs,
   updateDeploymentJob,
 } from './deployment.store.js';
 
@@ -25,10 +27,31 @@ const VALID_TEST_LEVELS = new Set([
   'RunAllTestsInOrg',
 ]);
 
-const activeControllers = new Map();
+// Map<jobId, { retrieveController, pollController, cancelRequested, startDeployInFlight, ... }>
+const activeJobs = new Map();
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms, signal = undefined) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new AppError('Operation aborted.', 499, 'POLL_ABORTED'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+
+    function onAbort() {
+      clearTimeout(timer);
+      reject(new AppError('Operation aborted.', 499, 'POLL_ABORTED'));
+    }
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function nextBackoffDelay(currentMs, maxIntervalMs) {
+  return Math.min(Math.max(Math.round(currentMs * 1.5), 1), maxIntervalMs);
 }
 
 function summarizeDeployError(statusRes) {
@@ -44,10 +67,326 @@ function summarizeDeployError(statusRes) {
   return `Salesforce deployment ended with status ${statusRes.status}`;
 }
 
+function getFileStem(filePath) {
+  const base = path.posix.basename(String(filePath || ''));
+  if (base.endsWith('-meta.xml')) {
+    const withoutMeta = base.slice(0, -'-meta.xml'.length);
+    const dotIdx = withoutMeta.lastIndexOf('.');
+    return dotIdx > 0 ? withoutMeta.slice(0, dotIdx) : withoutMeta;
+  }
+  const dotIdx = base.lastIndexOf('.');
+  return dotIdx > 0 ? base.slice(0, dotIdx) : base;
+}
+
+function componentMatchesFile(comp, files) {
+  const fullName = String(comp.fullName || '').trim();
+  const shortName = fullName.includes('__')
+    ? fullName.split('__').slice(1).join('__')
+    : fullName;
+
+  if (comp.metadataType === 'CustomField' && fullName.includes('.')) {
+    const objectName = fullName.split('.')[0];
+    return files.some((f) => {
+      const fn = String(f.fileName || '');
+      const stem = getFileStem(fn);
+      return (
+        stem === objectName ||
+        stem === fullName ||
+        fn.includes(`/${fullName}.`)
+      );
+    });
+  }
+
+  return files.some((f) => {
+    const fn = String(f.fileName || '');
+    const stem = getFileStem(fn);
+    return stem === fullName || stem === shortName || fn === fullName;
+  });
+}
+
+/**
+ * Compares requested components against Salesforce's retrieved fileProperties,
+ * ZIP files, and messages to detect missing components before deployment.
+ */
+export function verifyRetrievedPackageCompleteness({
+  requestedComponents = [],
+  retrieved = {},
+}) {
+  const messages = Array.isArray(retrieved?.messages) ? retrieved.messages : [];
+  const rawFileProps = Array.isArray(retrieved?.fileProperties)
+    ? retrieved.fileProperties
+    : [];
+  const rawFiles = Array.isArray(retrieved?.files) ? retrieved.files : [];
+
+  const fileProperties = rawFileProps.filter(
+    (fp) =>
+      fp &&
+      fp.type !== 'Package' &&
+      String(fp.fileName || '').toLowerCase() !== 'package.xml'
+  );
+  const componentFiles = rawFiles.filter(
+    (f) => f && path.posix.basename(String(f.fileName || '')).toLowerCase() !== 'package.xml'
+  );
+
+  const missingComponents = [];
+
+  for (const comp of requestedComponents) {
+    if (!comp?.metadataType || !comp?.fullName) continue;
+    const requestedType = String(comp.metadataType).trim();
+    const requestedName = String(comp.fullName).trim();
+    const shortName = requestedName.includes('__')
+      ? requestedName.split('__').slice(1).join('__')
+      : requestedName;
+
+    let matched = false;
+    if (fileProperties.length > 0) {
+      matched = fileProperties.some((fp) => {
+        if (String(fp.type || '') !== requestedType) return false;
+        const fpName = String(fp.fullName || '').trim();
+        let decodedName = fpName;
+        try {
+          decodedName = decodeURIComponent(fpName);
+        } catch {
+          // Keep raw name when not URL-encoded
+        }
+        return (
+          fpName === requestedName ||
+          decodedName === requestedName ||
+          fpName === shortName ||
+          decodedName === shortName
+        );
+      });
+    } else if (componentFiles.length > 0) {
+      matched = componentMatchesFile(
+        { metadataType: requestedType, fullName: requestedName },
+        componentFiles
+      );
+    }
+
+    if (!matched) {
+      missingComponents.push({
+        metadataType: requestedType,
+        fullName: requestedName,
+      });
+    }
+  }
+
+  const retrievalMessages = messages
+    .map((m) => ({
+      fileName: m?.fileName || null,
+      problem: m?.problem || String(m || ''),
+    }))
+    .filter((m) => Boolean(m.problem));
+
+  return {
+    complete: missingComponents.length === 0 && retrievalMessages.length === 0,
+    missingComponents,
+    retrievalMessages,
+  };
+}
+
+function buildFinalStatusPatch(statusRes, checkOnly, fallbackNow = new Date().toISOString()) {
+  const normalizedStatus = String(statusRes.status || '').toLowerCase();
+  const isCanceled =
+    normalizedStatus === 'canceled' || normalizedStatus === 'cancelled';
+
+  if (isCanceled) {
+    return {
+      isCanceled: true,
+      finalOk: false,
+      errMsg: null,
+      patch: {
+        status: 'Cancelled',
+        currentStage: 'Cancelled',
+        validationStatus: checkOnly ? 'Cancelled' : 'Not Run',
+        deploymentStatus: checkOnly ? 'Validation Only' : 'Cancelled',
+        componentsDeployed: statusRes.numberComponentsDeployed,
+        componentsErrors: statusRes.numberComponentErrors,
+        testsTotal: statusRes.numberTestsTotal,
+        testsCompleted: statusRes.numberTestsCompleted,
+        testsFailed: statusRes.numberTestErrors,
+        errorMessage: null,
+        completedAt: statusRes.completedDate || fallbackNow,
+        details: {
+          componentSuccesses: statusRes.componentSuccesses,
+          componentFailures: statusRes.componentFailures,
+          testFailures: statusRes.testFailures,
+          codeCoverageWarnings: statusRes.codeCoverageWarnings,
+        },
+      },
+    };
+  }
+
+  const finalOk = Boolean(statusRes.success);
+  const errMsg = finalOk ? null : summarizeDeployError(statusRes);
+
+  return {
+    isCanceled: false,
+    finalOk,
+    errMsg,
+    patch: {
+      status: finalOk ? 'Succeeded' : 'Failed',
+      currentStage: finalOk ? 'Completed' : 'Failed',
+      validationStatus: finalOk ? 'Validated' : 'Failed',
+      deploymentStatus: checkOnly
+        ? 'Validation Only'
+        : finalOk
+          ? 'Succeeded'
+          : 'Failed',
+      componentsDeployed: statusRes.numberComponentsDeployed,
+      componentsErrors: statusRes.numberComponentErrors,
+      testsTotal: statusRes.numberTestsTotal,
+      testsCompleted: statusRes.numberTestsCompleted,
+      testsFailed: statusRes.numberTestErrors,
+      errorMessage: errMsg,
+      completedAt: statusRes.completedDate || fallbackNow,
+      details: {
+        componentSuccesses: statusRes.componentSuccesses,
+        componentFailures: statusRes.componentFailures,
+        testFailures: statusRes.testFailures,
+        codeCoverageWarnings: statusRes.codeCoverageWarnings,
+      },
+    },
+  };
+}
+
+async function pollDeployUntilDone({
+  jobId,
+  sfAsyncId,
+  targetOrgId,
+  checkOnly,
+  apiVersion,
+  authRunner,
+  checkDeployStatusFn,
+  pollIntervalMs,
+  maxIntervalMs,
+  maxDurationMs,
+  maxPolls,
+}) {
+  const entry = activeJobs.get(jobId);
+  const pollSignal = entry?.pollController?.signal;
+  const effectiveApiVersion = apiVersion || env.sfApiVersion;
+  const effectiveMaxDuration = Math.max(
+    Number(maxDurationMs) || env.deployMaxDurationMs,
+    100
+  );
+  const effectiveInitialDelay = Math.max(
+    Number(pollIntervalMs) || env.deployPollInitialMs,
+    1
+  );
+  const effectiveMaxInterval = Math.max(
+    Number(maxIntervalMs) || env.deployPollMaxIntervalMs,
+    effectiveInitialDelay
+  );
+
+  const deadline = Date.now() + effectiveMaxDuration;
+  let currentDelay = effectiveInitialDelay;
+  let lastStatus = null;
+
+  for (
+    let attempt = 1;
+    maxPolls === undefined || attempt <= maxPolls;
+    attempt += 1
+  ) {
+    if (pollSignal?.aborted) {
+      break;
+    }
+
+    lastStatus = await authRunner(targetOrgId, (creds) =>
+      checkDeployStatusFn({
+        instanceUrl: creds.instanceUrl,
+        accessToken: creds.accessToken,
+        asyncProcessId: sfAsyncId,
+        includeDetails: true,
+        apiVersion: effectiveApiVersion,
+      })
+    );
+
+    const existingJob = await getDeploymentJobById(jobId);
+    const isCancelling =
+      Boolean(entry?.cancelRequested) || existingJob?.status === 'Cancelling';
+
+    await updateDeploymentJob(jobId, {
+      ...(isCancelling
+        ? {
+            status: 'Cancelling',
+            currentStage: `Cancelling on Salesforce (${lastStatus.status || 'InProgress'})`,
+          }
+        : {
+            currentStage: lastStatus.status || 'InProgress',
+          }),
+      componentsDeployed: lastStatus.numberComponentsDeployed,
+      componentsErrors: lastStatus.numberComponentErrors,
+      testsTotal: lastStatus.numberTestsTotal,
+      testsCompleted: lastStatus.numberTestsCompleted,
+      testsFailed: lastStatus.numberTestErrors,
+    });
+
+    if (lastStatus.done) {
+      break;
+    }
+
+    if (maxPolls !== undefined && attempt >= maxPolls) {
+      break;
+    }
+
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      break;
+    }
+
+    try {
+      await sleep(Math.min(currentDelay, remainingMs), pollSignal);
+    } catch (sleepErr) {
+      if (sleepErr.code === 'POLL_ABORTED') break;
+      throw sleepErr;
+    }
+    currentDelay = nextBackoffDelay(currentDelay, effectiveMaxInterval);
+  }
+
+  if (!lastStatus || !lastStatus.done) {
+    const current = await getDeploymentJobById(jobId);
+    if (current?.status === 'Cancelled') return current;
+
+    const timeoutMsg =
+      'Polling upper limit reached before Salesforce returned done=true. Use Sync in Process Monitor to check final status.';
+    await appendDeploymentEvent(jobId, 'Unknown', timeoutMsg, 'warning');
+    return updateDeploymentJob(jobId, {
+      status: 'Unknown',
+      currentStage: 'Status Unknown (Polling Timed Out)',
+      validationStatus: checkOnly
+        ? 'Unknown'
+        : current?.validationStatus || 'Not Run',
+      deploymentStatus: checkOnly ? 'Validation Only' : 'Unknown',
+      errorMessage: timeoutMsg,
+      completedAt: null,
+    });
+  }
+
+  const finalResult = buildFinalStatusPatch(lastStatus, checkOnly);
+  if (finalResult.isCanceled) {
+    await appendDeploymentEvent(
+      jobId,
+      'Cancelled',
+      'Salesforce confirmed the job was cancelled.',
+      'warning'
+    );
+  } else {
+    await appendDeploymentEvent(
+      jobId,
+      finalResult.finalOk ? 'Completed' : 'Failed',
+      finalResult.finalOk
+        ? `${checkOnly ? 'Validation' : 'Deployment'} succeeded (${lastStatus.numberComponentsDeployed} components processed).`
+        : finalResult.errMsg,
+      finalResult.finalOk ? 'info' : 'error'
+    );
+  }
+
+  return updateDeploymentJob(jobId, finalResult.patch);
+}
+
 async function executeDeploymentLifecycle({
   jobId,
-  deploymentName,
-  targetOrgName,
   sourceOrgId,
   targetOrgId,
   components,
@@ -58,15 +397,35 @@ async function executeDeploymentLifecycle({
   runTests,
   rollbackOnError,
   ignoreWarnings,
+  allowMissingComponents,
   authRunner,
   retrieveZipFn,
   startDeployFn,
   checkDeployStatusFn,
+  cancelDeployFn,
   pollIntervalMs,
+  maxIntervalMs,
+  maxDurationMs,
   maxPolls,
 }) {
-  const controller = new AbortController();
-  activeControllers.set(jobId, controller);
+  const effectiveApiVersion = apiVersion || env.sfApiVersion;
+  const entry = {
+    retrieveController: new AbortController(),
+    pollController: new AbortController(),
+    cancelRequested: false,
+    startDeployInFlight: false,
+    authRunner,
+    checkDeployStatusFn,
+    cancelDeployFn,
+    apiVersion: effectiveApiVersion,
+    targetOrgId,
+    checkOnly,
+    pollIntervalMs,
+    maxIntervalMs,
+    maxDurationMs,
+    maxPolls,
+  };
+  activeJobs.set(jobId, entry);
 
   try {
     let packageZipBase64 = zipFileBase64 || null;
@@ -90,12 +449,55 @@ async function executeDeploymentLifecycle({
           instanceUrl: creds.instanceUrl,
           accessToken: creds.accessToken,
           components,
-          apiVersion: apiVersion || env.sfApiVersion,
+          apiVersion: effectiveApiVersion,
           pollIntervalMs,
+          maxIntervalMs,
+          maxDurationMs,
           maxPolls,
-          signal: controller.signal,
+          signal: entry.retrieveController.signal,
         })
       );
+
+      const completeness = verifyRetrievedPackageCompleteness({
+        requestedComponents: components,
+        retrieved,
+      });
+
+      if (!completeness.complete) {
+        const missingLabels = completeness.missingComponents.map(
+          (c) => `${c.metadataType}:${c.fullName}`
+        );
+        const problemTexts = completeness.retrievalMessages.map((m) =>
+          m.fileName ? `${m.fileName}: ${m.problem}` : m.problem
+        );
+        const parts = [];
+        if (missingLabels.length > 0) {
+          parts.push(`Missing component(s): ${missingLabels.join(', ')}`);
+        }
+        if (problemTexts.length > 0) {
+          parts.push(`Salesforce messages: ${problemTexts.join('; ')}`);
+        }
+        const detailMessage = parts.join(' | ');
+
+        if (!allowMissingComponents) {
+          const err = new AppError(
+            `Package retrieval incomplete and blocked by default. ${detailMessage}`,
+            422,
+            'MISSING_RETRIEVED_COMPONENTS'
+          );
+          err.missingComponents = completeness.missingComponents;
+          err.retrievalMessages = completeness.retrievalMessages;
+          throw err;
+        }
+
+        await appendDeploymentEvent(
+          jobId,
+          'Missing Components Warning',
+          `Proceeding with allowMissingComponents=true. ${detailMessage}`,
+          'warning'
+        );
+      }
+
       packageZipBase64 = retrieved.zipFileBase64;
       await appendDeploymentEvent(
         jobId,
@@ -112,7 +514,7 @@ async function executeDeploymentLifecycle({
       });
     }
 
-    if (controller.signal.aborted) {
+    if (entry.cancelRequested || entry.retrieveController.signal.aborted) {
       throw new AppError('Job cancelled before submission.', 499, 'DEPLOY_CANCELLED');
     }
 
@@ -125,26 +527,34 @@ async function executeDeploymentLifecycle({
       `Submitting ${checkOnly ? 'check-only validation' : 'deployment'} (${testLevel}) to target organization.`
     );
 
-    const started = await authRunner(targetOrgId, (creds) =>
-      startDeployFn({
-        instanceUrl: creds.instanceUrl,
-        accessToken: creds.accessToken,
-        zipFileBase64: packageZipBase64,
-        deployOptions: {
-          checkOnly,
-          testLevel,
-          runTests,
-          rollbackOnError,
-          ignoreWarnings,
-          singlePackage: true,
-        },
-        apiVersion: apiVersion || env.sfApiVersion,
-      })
-    );
+    entry.startDeployInFlight = true;
+    let started;
+    try {
+      started = await authRunner(targetOrgId, (creds) =>
+        startDeployFn({
+          instanceUrl: creds.instanceUrl,
+          accessToken: creds.accessToken,
+          zipFileBase64: packageZipBase64,
+          deployOptions: {
+            checkOnly,
+            testLevel,
+            runTests,
+            rollbackOnError,
+            ignoreWarnings,
+            singlePackage: true,
+          },
+          apiVersion: effectiveApiVersion,
+        })
+      );
+    } finally {
+      entry.startDeployInFlight = false;
+    }
 
     await updateDeploymentJob(jobId, {
       sfAsyncId: started.asyncProcessId,
-      currentStage: 'Waiting for Salesforce',
+      currentStage: entry.cancelRequested
+        ? 'Cancelling on Salesforce'
+        : 'Waiting for Salesforce',
     });
     await appendDeploymentEvent(
       jobId,
@@ -152,122 +562,73 @@ async function executeDeploymentLifecycle({
       `Salesforce Async Job ID assigned: ${started.asyncProcessId}`
     );
 
-    let lastStatus = null;
-    for (let attempt = 1; attempt <= maxPolls; attempt += 1) {
-      if (controller.signal.aborted) {
-        break;
-      }
-
-      lastStatus = await authRunner(targetOrgId, (creds) =>
-        checkDeployStatusFn({
-          instanceUrl: creds.instanceUrl,
-          accessToken: creds.accessToken,
-          asyncProcessId: started.asyncProcessId,
-          includeDetails: true,
-          apiVersion: apiVersion || env.sfApiVersion,
-        })
-      );
-
-      await updateDeploymentJob(jobId, {
-        currentStage: lastStatus.status || 'InProgress',
-        componentsDeployed: lastStatus.numberComponentsDeployed,
-        componentsErrors: lastStatus.numberComponentErrors,
-        testsTotal: lastStatus.numberTestsTotal,
-        testsCompleted: lastStatus.numberTestsCompleted,
-        testsFailed: lastStatus.numberTestErrors,
-      });
-
-      if (lastStatus.done) {
-        break;
-      }
-
-      if (attempt < maxPolls) {
-        await sleep(pollIntervalMs);
+    // If user requested cancel while startDeploy was in-flight, immediately call cancelDeploy now that we have sfAsyncId
+    if (entry.cancelRequested) {
+      try {
+        await authRunner(targetOrgId, (creds) =>
+          cancelDeployFn({
+            instanceUrl: creds.instanceUrl,
+            accessToken: creds.accessToken,
+            asyncProcessId: started.asyncProcessId,
+            apiVersion: effectiveApiVersion,
+          })
+        );
+        await updateDeploymentJob(jobId, {
+          status: 'Cancelling',
+          currentStage: 'Cancelling on Salesforce',
+        });
+        await appendDeploymentEvent(
+          jobId,
+          'Cancel Requested',
+          `Sent cancelDeploy to Salesforce for ${started.asyncProcessId}; waiting for confirmation.`,
+          'warning'
+        );
+      } catch (cancelErr) {
+        entry.cancelRequested = false;
+        const failMsg = `Failed to cancel Salesforce deployment ${started.asyncProcessId}: ${cancelErr.message}`;
+        await appendDeploymentEvent(jobId, 'Cancel Failed', failMsg, 'error');
+        await updateDeploymentJob(jobId, {
+          status: 'Running',
+          currentStage: 'Cancel Failed',
+          errorMessage: failMsg,
+        });
       }
     }
 
-    if (!lastStatus || !lastStatus.done) {
-      const current = await getDeploymentJobById(jobId);
-      if (current?.status === 'Cancelled') return current;
-      throw new AppError(
-        'Timed out waiting for Salesforce deployment status completion.',
-        504,
-        'DEPLOY_POLL_TIMEOUT'
-      );
-    }
-
-    const now = new Date().toISOString();
-    const isCanceled = String(lastStatus.status).toLowerCase() === 'canceled' ||
-      String(lastStatus.status).toLowerCase() === 'cancelled';
-
-    if (isCanceled) {
-      await appendDeploymentEvent(
-        jobId,
-        'Cancelled',
-        'Salesforce reported that the job was cancelled.',
-        'warning'
-      );
-      return updateDeploymentJob(jobId, {
-        status: 'Cancelled',
-        currentStage: 'Cancelled',
-        validationStatus: checkOnly ? 'Cancelled' : 'Not Run',
-        deploymentStatus: checkOnly ? 'Validation Only' : 'Cancelled',
-        completedAt: lastStatus.completedDate || now,
-        details: {
-          componentSuccesses: lastStatus.componentSuccesses,
-          componentFailures: lastStatus.componentFailures,
-          testFailures: lastStatus.testFailures,
-          codeCoverageWarnings: lastStatus.codeCoverageWarnings,
-        },
-      });
-    }
-
-    const finalOk = Boolean(lastStatus.success);
-    const errMsg = finalOk ? null : summarizeDeployError(lastStatus);
-
-    await appendDeploymentEvent(
+    return await pollDeployUntilDone({
       jobId,
-      finalOk ? 'Completed' : 'Failed',
-      finalOk
-        ? `${checkOnly ? 'Validation' : 'Deployment'} succeeded (${lastStatus.numberComponentsDeployed} components processed).`
-        : errMsg,
-      finalOk ? 'info' : 'error'
-    );
-
-    const updatedJob = await updateDeploymentJob(jobId, {
-      status: finalOk ? 'Succeeded' : 'Failed',
-      currentStage: finalOk ? 'Completed' : 'Failed',
-      validationStatus: checkOnly
-        ? finalOk
-          ? 'Validated'
-          : 'Failed'
-        : finalOk
-          ? 'Validated'
-          : 'Failed',
-      deploymentStatus: checkOnly
-        ? 'Validation Only'
-        : finalOk
-          ? 'Succeeded'
-          : 'Failed',
-      componentsDeployed: lastStatus.numberComponentsDeployed,
-      componentsErrors: lastStatus.numberComponentErrors,
-      testsTotal: lastStatus.numberTestsTotal,
-      testsCompleted: lastStatus.numberTestsCompleted,
-      testsFailed: lastStatus.numberTestErrors,
-      errorMessage: errMsg,
-      completedAt: lastStatus.completedDate || now,
-      details: {
-        componentSuccesses: lastStatus.componentSuccesses,
-        componentFailures: lastStatus.componentFailures,
-        testFailures: lastStatus.testFailures,
-        codeCoverageWarnings: lastStatus.codeCoverageWarnings,
-      },
+      sfAsyncId: started.asyncProcessId,
+      targetOrgId,
+      checkOnly,
+      apiVersion: effectiveApiVersion,
+      authRunner,
+      checkDeployStatusFn,
+      pollIntervalMs,
+      maxIntervalMs,
+      maxDurationMs,
+      maxPolls,
     });
-
-    return updatedJob;
   } catch (err) {
+    if (err.code === 'RETRIEVE_TIMEOUT') {
+      const timeoutMsg =
+        err.message ||
+        'Metadata retrieval timed out before Salesforce returned done=true.';
+      await appendDeploymentEvent(jobId, 'Unknown', timeoutMsg, 'warning');
+      return updateDeploymentJob(jobId, {
+        status: 'Unknown',
+        currentStage: 'Status Unknown (Retrieval Timed Out)',
+        validationStatus: checkOnly ? 'Unknown' : 'Not Run',
+        deploymentStatus: checkOnly ? 'Validation Only' : 'Unknown',
+        errorMessage: timeoutMsg,
+        completedAt: null,
+      });
+    }
+
     const now = new Date().toISOString();
-    const isCancelled = err.code === 'DEPLOY_CANCELLED' || err.code === 'RETRIEVE_CANCELLED';
+    const isCancelled =
+      err.code === 'DEPLOY_CANCELLED' ||
+      err.code === 'RETRIEVE_CANCELLED' ||
+      err.code === 'OPERATION_CANCELLED';
     await appendDeploymentEvent(
       jobId,
       isCancelled ? 'Cancelled' : 'Failed',
@@ -289,10 +650,21 @@ async function executeDeploymentLifecycle({
           ? 'Cancelled'
           : 'Failed',
       errorMessage: err.message || 'Deployment execution failed.',
+      details:
+        err.missingComponents || err.retrievalMessages
+          ? {
+              componentSuccesses: [],
+              componentFailures: [],
+              testFailures: [],
+              codeCoverageWarnings: [],
+              missingComponents: err.missingComponents || [],
+              retrievalMessages: err.retrievalMessages || [],
+            }
+          : undefined,
       completedAt: now,
     });
   } finally {
-    activeControllers.delete(jobId);
+    activeJobs.delete(jobId);
   }
 }
 
@@ -306,8 +678,11 @@ export async function startValidationOrDeployment(
     retrieveZipFn = retrievePackageZip,
     startDeployFn = startDeploy,
     checkDeployStatusFn = checkDeployStatus,
-    pollIntervalMs = 2000,
-    maxPolls = 180,
+    cancelDeployFn = cancelDeploy,
+    pollIntervalMs = env.deployPollInitialMs,
+    maxIntervalMs = env.deployPollMaxIntervalMs,
+    maxDurationMs = body.maxPollDurationMs ?? env.deployMaxDurationMs,
+    maxPolls = undefined,
   } = {}
 ) {
   const operationType =
@@ -415,6 +790,7 @@ export async function startValidationOrDeployment(
     targetOrg,
     operationType,
     checkOnly,
+    apiVersion,
     testLevel,
     runTests,
     rollbackOnError: body.rollbackOnError !== false,
@@ -425,8 +801,6 @@ export async function startValidationOrDeployment(
 
   const runnerPromise = executeDeploymentLifecycle({
     jobId: job.jobId,
-    deploymentName,
-    targetOrgName: targetOrg.name,
     sourceOrgId,
     targetOrgId,
     components,
@@ -437,11 +811,15 @@ export async function startValidationOrDeployment(
     runTests,
     rollbackOnError: body.rollbackOnError !== false,
     ignoreWarnings: Boolean(body.ignoreWarnings),
+    allowMissingComponents: Boolean(body.allowMissingComponents),
     authRunner,
     retrieveZipFn,
     startDeployFn,
     checkDeployStatusFn,
+    cancelDeployFn,
     pollIntervalMs,
+    maxIntervalMs,
+    maxDurationMs,
     maxPolls,
   });
 
@@ -479,42 +857,139 @@ export async function syncDeploymentJobStatus(
       accessToken: creds.accessToken,
       asyncProcessId: job.sfAsyncId,
       includeDetails: true,
+      apiVersion: job.apiVersion || env.sfApiVersion,
     })
   );
 
-  const patch = {
-    currentStage: statusRes.status,
+  if (statusRes.done) {
+    const finalResult = buildFinalStatusPatch(statusRes, job.checkOnly);
+    return updateDeploymentJob(jobId, finalResult.patch);
+  }
+
+  const isCancelling = job.status === 'Cancelling';
+  return updateDeploymentJob(jobId, {
+    ...(isCancelling
+      ? {
+          status: 'Cancelling',
+          currentStage: `Cancelling on Salesforce (${statusRes.status || 'InProgress'})`,
+        }
+      : {
+          status: 'Running',
+          currentStage: statusRes.status || 'InProgress',
+        }),
     componentsDeployed: statusRes.numberComponentsDeployed,
     componentsErrors: statusRes.numberComponentErrors,
     testsTotal: statusRes.numberTestsTotal,
     testsCompleted: statusRes.numberTestsCompleted,
     testsFailed: statusRes.numberTestErrors,
-  };
+  });
+}
 
-  if (statusRes.done) {
-    const ok = Boolean(statusRes.success);
-    patch.status = ok ? 'Succeeded' : 'Failed';
-    patch.validationStatus = job.checkOnly ? (ok ? 'Validated' : 'Failed') : ok ? 'Validated' : 'Failed';
-    patch.deploymentStatus = job.checkOnly ? 'Validation Only' : ok ? 'Succeeded' : 'Failed';
-    patch.errorMessage = ok ? null : summarizeDeployError(statusRes);
-    patch.completedAt = statusRes.completedDate || new Date().toISOString();
-    patch.details = {
-      componentSuccesses: statusRes.componentSuccesses,
-      componentFailures: statusRes.componentFailures,
-      testFailures: statusRes.testFailures,
-      codeCoverageWarnings: statusRes.codeCoverageWarnings,
-    };
+function startBackgroundResumePoller(job, options = {}) {
+  if (activeJobs.has(job.jobId)) return null;
+
+  const authRunner = options.authRunner || withOrgAuthRetry;
+  const checkDeployStatusFn = options.checkDeployStatusFn || checkDeployStatus;
+  const cancelDeployFn = options.cancelDeployFn || cancelDeploy;
+  const effectiveApiVersion = job.apiVersion || env.sfApiVersion;
+
+  const entry = {
+    retrieveController: new AbortController(),
+    pollController: new AbortController(),
+    cancelRequested: job.status === 'Cancelling',
+    startDeployInFlight: false,
+    authRunner,
+    checkDeployStatusFn,
+    cancelDeployFn,
+    apiVersion: effectiveApiVersion,
+    targetOrgId: job.targetOrg.id,
+    checkOnly: Boolean(job.checkOnly),
+  };
+  activeJobs.set(job.jobId, entry);
+
+  const promise = pollDeployUntilDone({
+    jobId: job.jobId,
+    sfAsyncId: job.sfAsyncId,
+    targetOrgId: job.targetOrg.id,
+    checkOnly: Boolean(job.checkOnly),
+    apiVersion: effectiveApiVersion,
+    authRunner,
+    checkDeployStatusFn,
+    pollIntervalMs: options.pollIntervalMs || env.deployPollInitialMs,
+    maxIntervalMs: options.maxIntervalMs || env.deployPollMaxIntervalMs,
+    maxDurationMs: options.maxDurationMs || env.deployMaxDurationMs,
+    maxPolls: options.maxPolls,
+  })
+    .catch(async (err) => {
+      await appendDeploymentEvent(
+        job.jobId,
+        'Unknown',
+        `Resumed polling interrupted: ${err.message}`,
+        'warning'
+      );
+      return updateDeploymentJob(job.jobId, {
+        status: 'Unknown',
+        currentStage: 'Status Unknown (Polling Interrupted)',
+        errorMessage: err.message,
+      });
+    })
+    .finally(() => {
+      activeJobs.delete(job.jobId);
+    });
+
+  return promise;
+}
+
+export async function resumePendingDeploymentJobs(options = {}) {
+  const incomplete = await listIncompleteDeploymentJobs();
+  const resumedPromises = [];
+
+  for (const job of incomplete) {
+    if (activeJobs.has(job.jobId)) continue;
+
+    if (!job.sfAsyncId) {
+      await appendDeploymentEvent(
+        job.jobId,
+        'Unknown',
+        'Server restarted before Salesforce Async ID was assigned.',
+        'warning'
+      );
+      await updateDeploymentJob(job.jobId, {
+        status: 'Unknown',
+        currentStage: 'Status Unknown (Interrupted Before Submission)',
+        validationStatus: job.checkOnly ? 'Unknown' : job.validationStatus,
+        deploymentStatus: job.checkOnly ? 'Validation Only' : 'Unknown',
+        errorMessage: 'Server restarted before Salesforce Async ID was assigned.',
+      });
+      continue;
+    }
+
+    await appendDeploymentEvent(
+      job.jobId,
+      'Resumed Polling',
+      `Resumed polling Salesforce Async Job ${job.sfAsyncId} after server startup.`
+    );
+    const p = startBackgroundResumePoller(job, options);
+    if (p) resumedPromises.push({ jobId: job.jobId, promise: p });
   }
 
-  return updateDeploymentJob(jobId, patch);
+  return resumedPromises;
 }
 
 export async function cancelDeploymentJob(
   jobId,
-  { authRunner = withOrgAuthRetry, cancelDeployFn = cancelDeploy } = {}
+  {
+    authRunner = withOrgAuthRetry,
+    cancelDeployFn = cancelDeploy,
+    checkDeployStatusFn = checkDeployStatus,
+  } = {}
 ) {
   const job = await getDeploymentJob(jobId);
-  if (job.status !== 'Queued' && job.status !== 'Running') {
+  if (
+    job.status !== 'Queued' &&
+    job.status !== 'Running' &&
+    job.status !== 'Cancelling'
+  ) {
     throw new AppError(
       `Job "${jobId}" is already ${job.status} and cannot be cancelled.`,
       400,
@@ -522,38 +997,88 @@ export async function cancelDeploymentJob(
     );
   }
 
-  const controller = activeControllers.get(jobId);
-  if (controller) {
-    controller.abort();
+  const entry = activeJobs.get(jobId);
+  if (entry) {
+    entry.cancelRequested = true;
   }
 
-  if (job.sfAsyncId) {
-    try {
-      await authRunner(job.targetOrg.id, (creds) =>
-        cancelDeployFn({
-          instanceUrl: creds.instanceUrl,
-          accessToken: creds.accessToken,
-          asyncProcessId: job.sfAsyncId,
-        })
-      );
-    } catch (err) {
-      await appendDeploymentEvent(
-        jobId,
-        'Cancel Warning',
-        `Salesforce cancelDeploy returned: ${err.message}`,
-        'warning'
-      );
+  // Case 1: Async ID has NOT arrived yet (either retrieving or startDeploy is in-flight)
+  if (!job.sfAsyncId) {
+    if (entry && !entry.startDeployInFlight) {
+      entry.retrieveController.abort();
     }
+    const stageMsg = entry?.startDeployInFlight
+      ? 'Cancelling (Waiting for Salesforce Async ID)'
+      : 'Cancelling';
+    await appendDeploymentEvent(
+      jobId,
+      'Cancelling',
+      'Cancellation requested; waiting to abort or forward cancelDeploy to Salesforce.',
+      'warning'
+    );
+    return updateDeploymentJob(jobId, {
+      status: 'Cancelling',
+      currentStage: stageMsg,
+    });
   }
 
-  await appendDeploymentEvent(jobId, 'Cancelled', 'Cancelled by user request.', 'warning');
-  return updateDeploymentJob(jobId, {
-    status: 'Cancelled',
-    currentStage: 'Cancelled',
-    validationStatus: job.checkOnly ? 'Cancelled' : job.validationStatus,
-    deploymentStatus: job.checkOnly ? 'Validation Only' : 'Cancelled',
-    completedAt: new Date().toISOString(),
+  // Case 2: Async ID exists -> keep status as Cancelling until Salesforce confirms done=true
+  const previousStatus = job.status === 'Cancelling' ? 'Running' : job.status;
+  await updateDeploymentJob(jobId, {
+    status: 'Cancelling',
+    currentStage: 'Requesting Salesforce Cancel',
   });
+  await appendDeploymentEvent(
+    jobId,
+    'Cancelling',
+    `Sending cancelDeploy request for Salesforce job ${job.sfAsyncId}.`,
+    'warning'
+  );
+
+  try {
+    await authRunner(job.targetOrg.id, (creds) =>
+      cancelDeployFn({
+        instanceUrl: creds.instanceUrl,
+        accessToken: creds.accessToken,
+        asyncProcessId: job.sfAsyncId,
+        apiVersion: job.apiVersion || env.sfApiVersion,
+      })
+    );
+  } catch (err) {
+    if (entry) {
+      entry.cancelRequested = false;
+    }
+    const failMsg = `Failed to cancel deployment on Salesforce: ${err.message}`;
+    await appendDeploymentEvent(jobId, 'Cancel Failed', failMsg, 'error');
+    await updateDeploymentJob(jobId, {
+      status: previousStatus,
+      currentStage: 'Cancel Failed',
+      errorMessage: failMsg,
+    });
+    throw new AppError(failMsg, err.statusCode || 502, 'CANCEL_DEPLOY_FAILED');
+  }
+
+  await appendDeploymentEvent(
+    jobId,
+    'Cancel Requested',
+    'Salesforce accepted cancelDeploy; waiting for confirmation.',
+    'warning'
+  );
+  const updated = await updateDeploymentJob(jobId, {
+    status: 'Cancelling',
+    currentStage: 'Cancelling on Salesforce',
+    errorMessage: null,
+  });
+
+  if (!entry) {
+    startBackgroundResumePoller(updated, {
+      authRunner,
+      checkDeployStatusFn,
+      cancelDeployFn,
+    });
+  }
+
+  return updated;
 }
 
 export async function getDeploymentAnalytics() {

@@ -244,10 +244,18 @@ export function startMetadataRetrievalJob({
 
       return sanitizeJob(job);
     } catch (error) {
-      job.completedAt = new Date().toISOString();
+      const isCancelled = error.code === 'RETRIEVE_CANCELLED';
+      const isTimedOut = error.code === 'RETRIEVE_TIMEOUT';
+      job.completedAt = isTimedOut ? null : new Date().toISOString();
       job.error = error.message || 'Metadata retrieval failed.';
-      job.status = error.code === 'RETRIEVE_CANCELLED' ? 'Cancelled' : 'Failed';
-      job.currentStep = job.status;
+      job.status = isCancelled
+        ? 'Cancelled'
+        : isTimedOut
+          ? 'Unknown'
+          : 'Failed';
+      job.currentStep = isTimedOut
+        ? 'Status Unknown (Polling Timed Out)'
+        : job.status;
       throw error;
     } finally {
       if (signal && onExternalAbort) {

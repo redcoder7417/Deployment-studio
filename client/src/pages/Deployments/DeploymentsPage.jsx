@@ -104,7 +104,9 @@ export default function DeploymentsPage() {
   useEffect(() => {
     if (
       !activeJob?.jobId ||
-      (activeJob.status !== 'Queued' && activeJob.status !== 'Running')
+      (activeJob.status !== 'Queued' &&
+        activeJob.status !== 'Running' &&
+        activeJob.status !== 'Cancelling')
     ) {
       return undefined;
     }
@@ -113,7 +115,11 @@ export default function DeploymentsPage() {
         .getJob(activeJob.jobId)
         .then((res) => {
           setActiveJob(res.data);
-          if (res.data.status !== 'Queued' && res.data.status !== 'Running') {
+          if (
+            res.data.status !== 'Queued' &&
+            res.data.status !== 'Running' &&
+            res.data.status !== 'Cancelling'
+          ) {
             refreshDeployments?.();
           }
         })

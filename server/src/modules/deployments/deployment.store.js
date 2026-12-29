@@ -43,6 +43,7 @@ function mapJobRow(row, events = undefined) {
     },
     operationType: row.operation_type,
     checkOnly: Boolean(row.check_only),
+    apiVersion: row.api_version || null,
     testLevel: row.test_level,
     runTests,
     rollbackOnError: Boolean(row.rollback_on_error),
@@ -76,6 +77,7 @@ export async function createDeploymentJob({
   targetOrg,
   operationType,
   checkOnly,
+  apiVersion = null,
   testLevel = 'NoTestRun',
   runTests = [],
   rollbackOnError = true,
@@ -96,13 +98,13 @@ export async function createDeploymentJob({
       `INSERT INTO deployment_jobs (
         job_id, sf_async_id, package_id, package_name, deployment_name,
         source_org_id, source_org_name, target_org_id, target_org_name, target_env_type,
-        operation_type, check_only, test_level, run_tests_json, rollback_on_error, ignore_warnings,
+        operation_type, check_only, api_version, test_level, run_tests_json, rollback_on_error, ignore_warnings,
         status, validation_status, deployment_status, current_stage,
         component_count, components_deployed, components_errors,
         tests_total, tests_completed, tests_failed,
         error_message, details_json, components_json, initiated_by,
         started_at, completed_at, created_at
-      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Queued', ?, ?, 'Queued', ?, 0, 0, 0, 0, 0, NULL, ?, ?, ?, ?, NULL, ?)`
+      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Queued', ?, ?, 'Queued', ?, 0, 0, 0, 0, 0, NULL, ?, ?, ?, ?, NULL, ?)`
     ).run(
       jobId,
       packageId,
@@ -115,6 +117,7 @@ export async function createDeploymentJob({
       targetOrg.environmentType || null,
       operationType,
       checkOnly ? 1 : 0,
+      apiVersion,
       testLevel,
       JSON.stringify(runTests),
       rollbackOnError ? 1 : 0,
@@ -276,6 +279,18 @@ export async function listDeploymentJobs({
   return rows.map((r) => mapJobRow(r));
 }
 
+export async function listIncompleteDeploymentJobs() {
+  const db = getDatabase();
+  const rows = db
+    .prepare(
+      `SELECT * FROM deployment_jobs
+       WHERE status IN ('Queued', 'Running', 'Cancelling')
+       ORDER BY created_at ASC`
+    )
+    .all();
+  return rows.map((r) => mapJobRow(r));
+}
+
 export async function computeDeploymentAnalytics() {
   const db = getDatabase();
   const rows = db
@@ -315,7 +330,7 @@ export async function computeDeploymentAnalytics() {
       failedCount += 1;
       dayBucket.failed += 1;
     }
-    if (row.status === 'Queued' || row.status === 'Running') {
+    if (row.status === 'Queued' || row.status === 'Running' || row.status === 'Cancelling') {
       activeCount += 1;
     }
 

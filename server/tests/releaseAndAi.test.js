@@ -173,7 +173,15 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
           fn({ instanceUrl: 'https://example.my.salesforce.com', accessToken: 'tok' }),
         retrieveZipFn: async () => ({
           zipFileBase64: 'UEsDBAoAAAAA',
-          files: [{ fileName: 'package.xml' }, { fileName: 'classes/OrderController.cls' }],
+          files: [
+            { fileName: 'package.xml' },
+            { fileName: 'classes/OrderController.cls' },
+            { fileName: 'permissionsets/Order_Admin.permissionset-meta.xml' },
+          ],
+          fileProperties: [
+            { type: 'ApexClass', fullName: 'OrderController' },
+            { type: 'PermissionSet', fullName: 'Order_Admin' },
+          ],
           totalBytes: 256,
         }),
         startDeployFn: async () => ({ asyncProcessId: '0Af000000000111AAA', done: false }),
@@ -223,7 +231,15 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
           fn({ instanceUrl: 'https://example.my.salesforce.com', accessToken: 'tok' }),
         retrieveZipFn: async () => ({
           zipFileBase64: 'UEsDBAoAAAAA',
-          files: [{ fileName: 'package.xml' }],
+          files: [
+            { fileName: 'package.xml' },
+            { fileName: 'classes/OrderController.cls' },
+            { fileName: 'permissionsets/Order_Admin.permissionset-meta.xml' },
+          ],
+          fileProperties: [
+            { type: 'ApexClass', fullName: 'OrderController' },
+            { type: 'PermissionSet', fullName: 'Order_Admin' },
+          ],
           totalBytes: 120,
         }),
         startDeployFn: async () => ({ asyncProcessId: '0Af000000000222BBB', done: false }),

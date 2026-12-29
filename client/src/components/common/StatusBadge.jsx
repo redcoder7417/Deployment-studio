@@ -26,6 +26,7 @@ const STATUS_STYLES = {
   // In-flight / Warning / Modified (Stitch info / warning)
   'In Progress': 'border-[#0369A1]/25 bg-[#E0F2FE] text-[#0C4A6E]',
   Running: 'border-[#0369A1]/25 bg-[#E0F2FE] text-[#0C4A6E]',
+  Cancelling: 'border-[#B45309]/25 bg-[#FEF3C7] text-[#78350F]',
   Queued: 'border-[#0369A1]/25 bg-[#E0F2FE] text-[#0C4A6E]',
   Inferred: 'border-[#004AC6]/25 bg-[#DBE1FF] text-[#182D63]',
   'In Target Org': 'border-[#0369A1]/25 bg-[#E0F2FE] text-[#0C4A6E]',
@@ -64,7 +65,9 @@ const DOT_COLORS = {
   OIT: 'bg-[#943700]',
   'In Progress': 'bg-[#0369A1]',
   Running: 'bg-[#0369A1]',
+  Cancelling: 'bg-[#B45309]',
   Queued: 'bg-[#0369A1]',
+  Unknown: 'bg-[#B45309]',
   Pending: 'bg-[#B45309]',
   Medium: 'bg-[#B45309]',
   Critical: 'bg-[#BA1A1A]',
