@@ -315,7 +315,7 @@ export default function SettingsPage() {
                   }
                   className="h-3.5 w-3.5 rounded border-slate-300 text-[#2563EB]"
                 />
-                <span>Recommend Check-Only Validation before Production deployments</span>
+                <span>Require Check-Only Validation before Production deployments</span>
               </label>
             </div>
           </div>

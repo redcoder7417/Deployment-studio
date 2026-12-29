@@ -15,6 +15,7 @@ import { isCancelledError } from '../../services/api';
 import packageService from '../../services/packageService';
 import riskService from '../../services/riskService';
 import deploymentService from '../../services/deploymentService';
+import settingsService from '../../services/settingsService';
 import PageHeader from '../../components/common/PageHeader';
 import FilterDropdown from '../../components/common/FilterDropdown';
 import StatCard from '../../components/common/StatCard';
@@ -57,6 +58,15 @@ export default function RiskValidationPage() {
   useEffect(() => {
     if (!backendConnected) return;
     let cancelled = false;
+    settingsService
+      .getSettings?.()
+      ?.then((res) => {
+        if (cancelled || !res?.data) return;
+        if (res.data.defaultTestLevel) {
+          setTestLevel(res.data.defaultTestLevel);
+        }
+      })
+      .catch(() => {});
     packageService
       .listPackages({ limit: 50 })
       .then((res) => {

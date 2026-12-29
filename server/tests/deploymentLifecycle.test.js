@@ -484,3 +484,213 @@ test('Phase 1.5: Missing components check inspects retrieved.messages and filePr
     assert.equal(blockedJob.details.missingComponents.length, 1);
   });
 });
+
+import { updateWorkspaceSettings } from '../src/modules/settings/settings.store.js';
+
+test('Phase 2.1 & 2.4: Enforces requireValidationBeforeProd (same content), defaultTestLevel, rollbackOnError, and sync Canceled with job apiVersion', async () => {
+  await withTempDeployEnv(async () => {
+    const src = await createOrganizationRecord({
+      name: 'Src Sandbox',
+      alias: 'src-sbx',
+      environmentType: 'Sandbox',
+      connectionMethod: 'Access Token',
+      instanceUrl: 'https://src.my.salesforce.com',
+      organizationId: '00D000000000030',
+      username: 'src@example.com',
+      connectionStatus: 'Connected',
+      encryptedAccessToken: encryptSecret('tok-src'),
+    });
+    const prod = await createOrganizationRecord({
+      name: 'Prod Org',
+      alias: 'prod-org',
+      environmentType: 'Production',
+      connectionMethod: 'Access Token',
+      instanceUrl: 'https://prod.my.salesforce.com',
+      organizationId: '00D000000000040',
+      username: 'prod@example.com',
+      connectionStatus: 'Connected',
+      encryptedAccessToken: encryptSecret('tok-prod'),
+    });
+
+    await updateWorkspaceSettings({
+      requireValidationBeforeProd: true,
+      defaultTestLevel: 'RunLocalTests',
+      rollbackOnError: false,
+    });
+
+    const pkgComponents = [{ metadataType: 'ApexClass', fullName: 'OrderController' }];
+
+    // 1. Production deployment without prior matching validation must be blocked
+    await assert.rejects(
+      () =>
+        startValidationOrDeployment({
+          sourceOrgId: src.id,
+          targetOrgId: prod.id,
+          operationType: 'deployment',
+          checkOnly: false,
+          confirmDeploy: true,
+          components: pkgComponents,
+        }),
+      (err) => err.code === 'PROD_VALIDATION_REQUIRED'
+    );
+
+    // 2. Validate package A cleanly (and capture defaultTestLevel / rollbackOnError passed to startDeploy)
+    let capturedDeployOptions = null;
+    const valJob = await startValidationOrDeployment(
+      {
+        sourceOrgId: src.id,
+        targetOrgId: prod.id,
+        operationType: 'validation',
+        checkOnly: true,
+        apiVersion: '64.0',
+        components: pkgComponents,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://prod.my.salesforce.com', accessToken: 'tok-prod' }),
+        retrieveZipFn: async () => ({
+          zipFileBase64: 'UEsDBAoAAAAA',
+          files: [{ fileName: 'classes/OrderController.cls' }],
+          fileProperties: [{ type: 'ApexClass', fullName: 'OrderController' }],
+          messages: [],
+          totalBytes: 100,
+        }),
+        startDeployFn: async ({ deployOptions }) => {
+          capturedDeployOptions = deployOptions;
+          return { asyncProcessId: '0AfVALPROD1', done: false };
+        },
+        checkDeployStatusFn: async () => ({
+          id: '0AfVALPROD1',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 1,
+          numberComponentErrors: 0,
+          numberTestsTotal: 1,
+          numberTestsCompleted: 1,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+    assert.equal(valJob.status, 'Succeeded');
+    assert.equal(capturedDeployOptions.testLevel, 'RunLocalTests');
+    assert.equal(capturedDeployOptions.rollbackOnError, false);
+
+    // 3. Different package content is still blocked against Production
+    await assert.rejects(
+      () =>
+        startValidationOrDeployment({
+          sourceOrgId: src.id,
+          targetOrgId: prod.id,
+          operationType: 'deployment',
+          checkOnly: false,
+          confirmDeploy: true,
+          apiVersion: '64.0',
+          components: [
+            ...pkgComponents,
+            { metadataType: 'ApexClass', fullName: 'AddedLaterClass' },
+          ],
+        }),
+      (err) => err.code === 'PROD_VALIDATION_REQUIRED'
+    );
+
+    // 4. Exact same package content succeeds and inherits workspace defaultTestLevel & rollbackOnError
+    let prodDeployOpts = null;
+    const prodJob = await startValidationOrDeployment(
+      {
+        sourceOrgId: src.id,
+        targetOrgId: prod.id,
+        operationType: 'deployment',
+        checkOnly: false,
+        confirmDeploy: true,
+        apiVersion: '64.0',
+        components: pkgComponents,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://prod.my.salesforce.com', accessToken: 'tok-prod' }),
+        retrieveZipFn: async () => ({
+          zipFileBase64: 'UEsDBAoAAAAA',
+          files: [{ fileName: 'classes/OrderController.cls' }],
+          fileProperties: [{ type: 'ApexClass', fullName: 'OrderController' }],
+          messages: [],
+          totalBytes: 100,
+        }),
+        startDeployFn: async ({ deployOptions }) => {
+          prodDeployOpts = deployOptions;
+          return { asyncProcessId: '0AfDEPPROD1', done: false };
+        },
+        checkDeployStatusFn: async () => ({
+          id: '0AfDEPPROD1',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 1,
+          numberComponentErrors: 0,
+          numberTestsTotal: 1,
+          numberTestsCompleted: 1,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+    assert.equal(prodJob.status, 'Succeeded');
+    assert.equal(prodDeployOpts.testLevel, 'RunLocalTests');
+    assert.equal(prodDeployOpts.rollbackOnError, false);
+
+    // 5. syncDeploymentJobStatus handles Salesforce Canceled using job's stored apiVersion
+    const cancellingJob = await createDeploymentJob({
+      deploymentName: 'Sync Canceled Check',
+      sourceOrg: src,
+      targetOrg: prod,
+      operationType: 'deployment',
+      checkOnly: false,
+      apiVersion: '59.0',
+      components: pkgComponents,
+    });
+    await updateDeploymentJob(cancellingJob.jobId, {
+      status: 'Cancelling',
+      sfAsyncId: '0AfSYNCCANCEL',
+    });
+
+    let capturedSyncApiVer = null;
+    const syncedCanceled = await syncDeploymentJobStatus(cancellingJob.jobId, {
+      authRunner: async (_orgId, fn) =>
+        fn({ instanceUrl: 'https://prod.my.salesforce.com', accessToken: 'tok-prod' }),
+      checkDeployStatusFn: async ({ apiVersion }) => {
+        capturedSyncApiVer = apiVersion;
+        return {
+          id: '0AfSYNCCANCEL',
+          done: true,
+          status: 'Canceled',
+          success: false,
+          numberComponentsDeployed: 0,
+          numberComponentErrors: 0,
+          numberTestsTotal: 0,
+          numberTestsCompleted: 0,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        };
+      },
+    });
+    assert.equal(capturedSyncApiVer, '59.0');
+    assert.equal(syncedCanceled.status, 'Cancelled');
+    assert.ok(
+      syncedCanceled.events.some((e) => e.stage === 'Cancelled')
+    );
+  });
+});

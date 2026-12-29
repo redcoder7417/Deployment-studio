@@ -10,10 +10,13 @@ import { findOrganizationByIdRaw } from '../../services/organizationStore.js';
 import { withOrgAuthRetry } from '../../services/salesforceAuthService.js';
 import { AppError } from '../../utils/AppError.js';
 import { getDeploymentPackageById } from '../packages/package.store.js';
+import { getWorkspaceSettingsRaw } from '../settings/settings.store.js';
 import {
   appendDeploymentEvent,
   computeDeploymentAnalytics,
+  computePackageContentHash,
   createDeploymentJob,
+  findSucceededValidationForPackage,
   getDeploymentJobById,
   listDeploymentJobs,
   listIncompleteDeploymentJobs,
@@ -744,10 +747,19 @@ export async function startValidationOrDeployment(
     );
   }
 
-  const testLevel = body.testLevel || 'NoTestRun';
+  const workspaceSettings = await getWorkspaceSettingsRaw();
+  const testLevel =
+    body.testLevel || workspaceSettings.defaultTestLevel || 'NoTestRun';
   if (!VALID_TEST_LEVELS.has(testLevel)) {
     throw new AppError(`Invalid testLevel "${testLevel}".`, 400, 'VALIDATION_ERROR');
   }
+
+  const rollbackOnError =
+    body.rollbackOnError !== undefined
+      ? Boolean(body.rollbackOnError)
+      : workspaceSettings.rollbackOnError !== undefined
+        ? Boolean(workspaceSettings.rollbackOnError)
+        : true;
 
   const runTests = Array.isArray(body.runTests)
     ? body.runTests.map((t) => String(t).trim()).filter(Boolean)
@@ -778,6 +790,40 @@ export async function startValidationOrDeployment(
     );
   }
 
+  const effectiveApiVersion =
+    body.apiVersion ||
+    (packageId ? apiVersion : null) ||
+    targetOrg.apiVersionOverride ||
+    targetOrg.detectedApiVersion ||
+    sourceOrg.apiVersionOverride ||
+    sourceOrg.detectedApiVersion ||
+    workspaceSettings.defaultApiVersion ||
+    env.sfApiVersion;
+
+  const packageHash = computePackageContentHash({
+    components,
+    apiVersion: effectiveApiVersion,
+    zipFileBase64: body.zipFileBase64 || null,
+  });
+
+  if (
+    !checkOnly &&
+    targetOrg.environmentType === 'Production' &&
+    workspaceSettings.requireValidationBeforeProd
+  ) {
+    const matchedValidation = await findSucceededValidationForPackage({
+      targetOrgId,
+      packageHash,
+    });
+    if (!matchedValidation) {
+      throw new AppError(
+        `Production deployment to "${targetOrg.name}" requires a prior successful check-only validation of the exact same package content (workspace policy: requireValidationBeforeProd).`,
+        400,
+        'PROD_VALIDATION_REQUIRED'
+      );
+    }
+  }
+
   const deploymentName =
     String(body.deploymentName || '').trim() ||
     `${packageName || 'Ad-hoc Package'} (${checkOnly ? 'Validation' : 'Deploy'})`;
@@ -790,10 +836,11 @@ export async function startValidationOrDeployment(
     targetOrg,
     operationType,
     checkOnly,
-    apiVersion,
+    apiVersion: effectiveApiVersion,
+    packageHash,
     testLevel,
     runTests,
-    rollbackOnError: body.rollbackOnError !== false,
+    rollbackOnError,
     ignoreWarnings: Boolean(body.ignoreWarnings),
     components,
     initiatedBy: body.initiatedBy || 'Deploy Studio User',
@@ -804,12 +851,12 @@ export async function startValidationOrDeployment(
     sourceOrgId,
     targetOrgId,
     components,
-    apiVersion,
+    apiVersion: effectiveApiVersion,
     zipFileBase64: body.zipFileBase64 || null,
     checkOnly,
     testLevel,
     runTests,
-    rollbackOnError: body.rollbackOnError !== false,
+    rollbackOnError,
     ignoreWarnings: Boolean(body.ignoreWarnings),
     allowMissingComponents: Boolean(body.allowMissingComponents),
     authRunner,
@@ -863,6 +910,18 @@ export async function syncDeploymentJobStatus(
 
   if (statusRes.done) {
     const finalResult = buildFinalStatusPatch(statusRes, job.checkOnly);
+    if (job.status !== finalResult.patch.status) {
+      await appendDeploymentEvent(
+        jobId,
+        finalResult.patch.currentStage,
+        finalResult.isCanceled
+          ? 'Salesforce confirmed cancellation during status sync.'
+          : finalResult.finalOk
+            ? `${job.checkOnly ? 'Validation' : 'Deployment'} succeeded during status sync.`
+            : finalResult.errMsg,
+        finalResult.isCanceled ? 'warning' : finalResult.finalOk ? 'info' : 'error'
+      );
+    }
     return updateDeploymentJob(jobId, finalResult.patch);
   }
 

@@ -10,6 +10,43 @@ function parseJsonSafe(raw, fallback) {
   }
 }
 
+export function computePackageContentHash({
+  components = [],
+  apiVersion = '',
+  zipFileBase64 = null,
+} = {}) {
+  const normalized = Array.isArray(components)
+    ? components
+        .filter((c) => c?.metadataType && c?.fullName)
+        .map((c) => ({
+          metadataType: String(c.metadataType).trim(),
+          fullName: String(c.fullName).trim(),
+        }))
+        .sort((a, b) =>
+          a.metadataType === b.metadataType
+            ? a.fullName.localeCompare(b.fullName)
+            : a.metadataType.localeCompare(b.metadataType)
+        )
+    : [];
+
+  if (normalized.length > 0) {
+    const payload = JSON.stringify({
+      apiVersion: String(apiVersion || '').trim(),
+      components: normalized,
+    });
+    return crypto.createHash('sha256').update(payload).digest('hex');
+  }
+
+  if (zipFileBase64) {
+    return `zip:${crypto
+      .createHash('sha256')
+      .update(String(zipFileBase64))
+      .digest('hex')}`;
+  }
+
+  return null;
+}
+
 function mapEventRow(row) {
   return {
     id: row.id,
@@ -44,6 +81,7 @@ function mapJobRow(row, events = undefined) {
     operationType: row.operation_type,
     checkOnly: Boolean(row.check_only),
     apiVersion: row.api_version || null,
+    packageHash: row.package_hash || null,
     testLevel: row.test_level,
     runTests,
     rollbackOnError: Boolean(row.rollback_on_error),
@@ -78,6 +116,7 @@ export async function createDeploymentJob({
   operationType,
   checkOnly,
   apiVersion = null,
+  packageHash = null,
   testLevel = 'NoTestRun',
   runTests = [],
   rollbackOnError = true,
@@ -88,6 +127,9 @@ export async function createDeploymentJob({
   const db = getDatabase();
   const jobId = `job-${crypto.randomUUID()}`;
   const now = new Date().toISOString();
+  const effectiveHash =
+    packageHash ||
+    computePackageContentHash({ components, apiVersion });
 
   const initialValidationStatus = checkOnly ? 'Pending' : 'Not Run';
   const initialDeploymentStatus = checkOnly ? 'Validation Only' : 'Pending';
@@ -98,13 +140,13 @@ export async function createDeploymentJob({
       `INSERT INTO deployment_jobs (
         job_id, sf_async_id, package_id, package_name, deployment_name,
         source_org_id, source_org_name, target_org_id, target_org_name, target_env_type,
-        operation_type, check_only, api_version, test_level, run_tests_json, rollback_on_error, ignore_warnings,
+        operation_type, check_only, api_version, package_hash, test_level, run_tests_json, rollback_on_error, ignore_warnings,
         status, validation_status, deployment_status, current_stage,
         component_count, components_deployed, components_errors,
         tests_total, tests_completed, tests_failed,
         error_message, details_json, components_json, initiated_by,
         started_at, completed_at, created_at
-      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Queued', ?, ?, 'Queued', ?, 0, 0, 0, 0, 0, NULL, ?, ?, ?, ?, NULL, ?)`
+      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Queued', ?, ?, 'Queued', ?, 0, 0, 0, 0, 0, NULL, ?, ?, ?, ?, NULL, ?)`
     ).run(
       jobId,
       packageId,
@@ -118,6 +160,7 @@ export async function createDeploymentJob({
       operationType,
       checkOnly ? 1 : 0,
       apiVersion,
+      effectiveHash,
       testLevel,
       JSON.stringify(runTests),
       rollbackOnError ? 1 : 0,
@@ -289,6 +332,37 @@ export async function listIncompleteDeploymentJobs() {
     )
     .all();
   return rows.map((r) => mapJobRow(r));
+}
+
+export async function findSucceededValidationForPackage({
+  targetOrgId,
+  packageHash,
+}) {
+  if (!targetOrgId || !packageHash) return null;
+  const db = getDatabase();
+  const rows = db
+    .prepare(
+      `SELECT * FROM deployment_jobs
+       WHERE target_org_id = ?
+         AND check_only = 1
+         AND status = 'Succeeded'
+       ORDER BY created_at DESC
+       LIMIT 100`
+    )
+    .all(targetOrgId);
+
+  for (const row of rows) {
+    const rowHash =
+      row.package_hash ||
+      computePackageContentHash({
+        components: parseJsonSafe(row.components_json, []),
+        apiVersion: row.api_version || '',
+      });
+    if (rowHash && rowHash === packageHash) {
+      return mapJobRow(row);
+    }
+  }
+  return null;
 }
 
 export async function computeDeploymentAnalytics() {
