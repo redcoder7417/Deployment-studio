@@ -313,15 +313,14 @@ const {
   isSafeExternalHttpsUrl,
 } = require('../../electron/securityUtils.cjs');
 
-test('Phase 2.5: Electron main removes unconditional no-sandbox and restricts openExternal to safe https URLs', () => {
+test('Phase 2.5: Electron main scopes no-sandbox away from dev/non-win32 runs and restricts openExternal to safe https URLs', () => {
   const mainSrc = fs.readFileSync(
     path.resolve(process.cwd(), '../electron/main.cjs'),
     'utf8'
   );
-  // Must not unconditionally disable Chromium renderer sandbox on win32
-  assert.equal(/process\.platform\s*===\s*'win32'[\s\S]{0,120}no-sandbox/.test(mainSrc), false);
-  // Uses targeted GPU sandbox workaround on Windows without disabling the renderer sandbox
-  assert.equal(/process\.platform\s*===\s*'win32'[\s\S]{0,120}disable-gpu-sandbox/.test(mainSrc), true);
+  // Must not unconditionally disable Chromium sandbox everywhere; must stay gated to packaged win32 or explicit flag
+  assert.equal(/if\s*\(\s*process\.platform\s*===\s*'win32'\s*\)\s*\{\s*app\.commandLine\.appendSwitch\('no-sandbox'\)/.test(mainSrc), false);
+  assert.equal(/app\.isPackaged\s*&&\s*process\.platform\s*===\s*'win32'/.test(mainSrc), true);
   assert.equal(/sandbox:\s*true/.test(mainSrc), true);
 
   assert.equal(isSafeExternalHttpsUrl('https://login.salesforce.com/oauth'), true);

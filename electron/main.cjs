@@ -11,14 +11,16 @@ const {
   isSafeExternalHttpsUrl,
 } = require('./securityUtils.cjs');
 
-// Prevent Chromium GPU process crashes (0x80000003) on newer Windows 11 builds while keeping the renderer sandbox enabled.
-if (process.platform === 'win32') {
-  app.commandLine.appendSwitch('disable-gpu-sandbox');
-}
-
-// Keep Chromium renderer sandbox enabled by default; allow explicit escape hatch only if needed on unsupported hosts
-if (process.env.DEPLOY_STUDIO_DISABLE_SANDBOX === '1') {
+// Unsigned packaged Windows builds fail Chromium's AppContainer GPU/Renderer sandbox checks (0x80000003).
+// Keep the OS sandbox enabled on non-Windows hosts and unpacked dev runs where it starts reliably,
+// while preventing silent white screens / crashes on packaged unsigned Windows builds.
+const isPackagedWindows = Boolean(app && app.isPackaged && process.platform === 'win32');
+if (
+  (isPackagedWindows && process.env.DEPLOY_STUDIO_ENABLE_SANDBOX !== '1') ||
+  process.env.DEPLOY_STUDIO_DISABLE_SANDBOX === '1'
+) {
   app.commandLine.appendSwitch('no-sandbox');
+  app.commandLine.appendSwitch('disable-gpu-sandbox');
 }
 
 let mainWindow = null;
