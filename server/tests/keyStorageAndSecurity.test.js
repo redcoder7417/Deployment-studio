@@ -318,8 +318,11 @@ test('Phase 2.5: Electron main removes unconditional no-sandbox and restricts op
     path.resolve(process.cwd(), '../electron/main.cjs'),
     'utf8'
   );
-  // Must not unconditionally disable Chromium sandbox on win32
+  // Must not unconditionally disable Chromium renderer sandbox on win32
   assert.equal(/process\.platform\s*===\s*'win32'[\s\S]{0,120}no-sandbox/.test(mainSrc), false);
+  // Uses targeted GPU sandbox workaround on Windows without disabling the renderer sandbox
+  assert.equal(/process\.platform\s*===\s*'win32'[\s\S]{0,120}disable-gpu-sandbox/.test(mainSrc), true);
+  assert.equal(/sandbox:\s*true/.test(mainSrc), true);
 
   assert.equal(isSafeExternalHttpsUrl('https://login.salesforce.com/oauth'), true);
   assert.equal(isSafeExternalHttpsUrl('http://example.com'), false);

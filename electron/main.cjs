@@ -11,10 +11,14 @@ const {
   isSafeExternalHttpsUrl,
 } = require('./securityUtils.cjs');
 
-// Keep Chromium sandbox enabled by default; allow explicit escape hatch only if needed on unsupported hosts
+// Prevent Chromium GPU process crashes (0x80000003) on newer Windows 11 builds while keeping the renderer sandbox enabled.
+if (process.platform === 'win32') {
+  app.commandLine.appendSwitch('disable-gpu-sandbox');
+}
+
+// Keep Chromium renderer sandbox enabled by default; allow explicit escape hatch only if needed on unsupported hosts
 if (process.env.DEPLOY_STUDIO_DISABLE_SANDBOX === '1') {
   app.commandLine.appendSwitch('no-sandbox');
-  app.commandLine.appendSwitch('disable-gpu-sandbox');
 }
 
 let mainWindow = null;
@@ -235,6 +239,7 @@ function createMainWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
 
