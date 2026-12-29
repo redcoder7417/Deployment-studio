@@ -4,8 +4,8 @@ import JSZip from 'jszip';
 import env from '../../config/env.js';
 import { AppError } from '../../utils/AppError.js';
 
-export const HARD_MAX_ZIP_FILES = 10000;
-export const HARD_MAX_ZIP_BYTES = 200 * 1024 * 1024; // 200 MB safety ceiling
+const HARD_MAX_ZIP_FILES = 10000;
+const HARD_MAX_ZIP_BYTES = 200 * 1024 * 1024; // 200 MB safety ceiling
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
@@ -30,7 +30,7 @@ export function escapeXml(value) {
 /**
  * Wraps a Metadata API body element in a SOAP 1.1 Envelope with SessionHeader.
  */
-export function buildMetadataSoapEnvelope(sessionId, bodyXml) {
+function buildMetadataSoapEnvelope(sessionId, bodyXml) {
   if (!sessionId) {
     throw new AppError('Missing Salesforce session token.', 401, 'INVALID_SF_TOKEN');
   }

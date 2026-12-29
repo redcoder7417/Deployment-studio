@@ -199,7 +199,7 @@ export async function listMetadata({
 /**
  * Initiates an asynchronous Metadata API retrieve() request.
  */
-export async function startRetrieve({
+async function startRetrieve({
   instanceUrl,
   accessToken,
   metadataType,
@@ -241,7 +241,7 @@ export async function startRetrieve({
 /**
  * Checks the status of an asynchronous Metadata API retrieve operation.
  */
-export async function checkRetrieveStatus({
+async function checkRetrieveStatus({
   instanceUrl,
   accessToken,
   asyncProcessId,

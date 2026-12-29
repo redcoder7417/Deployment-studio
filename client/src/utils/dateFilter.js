@@ -1,4 +1,4 @@
-export function toDateOnlyString(value) {
+function toDateOnlyString(value) {
   if (!value) return null;
   const raw = String(value).trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {

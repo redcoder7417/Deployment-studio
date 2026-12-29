@@ -5,7 +5,7 @@ const activeOperations = new Map();
  * @param {unknown} rawId
  * @returns {string|null}
  */
-export function normalizeOperationId(rawId) {
+function normalizeOperationId(rawId) {
   if (typeof rawId !== 'string') return null;
   const trimmed = rawId.trim();
   if (!trimmed || trimmed.length > 128) return null;

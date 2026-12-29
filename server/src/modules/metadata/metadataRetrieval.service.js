@@ -88,7 +88,7 @@ function buildComponentResult({
   };
 }
 
-export function sanitizeJob(job) {
+function sanitizeJob(job) {
   if (!job) return null;
   return {
     jobId: job.jobId,
@@ -268,17 +268,4 @@ export function startMetadataRetrievalJob({
     job: sanitizeJob(job),
     completionPromise,
   };
-}
-
-export function cancelRetrievalJob(organizationId, jobId) {
-  const job = retrievalJobs.get(jobId);
-  if (!job || job.organizationId !== organizationId) {
-    throw new AppError(
-      `Metadata retrieval job "${jobId}" not found.`,
-      404,
-      'JOB_NOT_FOUND'
-    );
-  }
-  job._abortController?.abort();
-  return sanitizeJob(job);
 }

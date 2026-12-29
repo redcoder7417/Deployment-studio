@@ -145,5 +145,4 @@ export function isCancelledError(error) {
   );
 }
 
-export { API_BASE_URL };
 export default api;

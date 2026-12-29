@@ -115,7 +115,7 @@ export function validateRetrieveRequest(body) {
   };
 }
 
-export const MAX_AVAILABILITY_COMPONENTS = 50;
+const MAX_AVAILABILITY_COMPONENTS = 50;
 
 export function validateAvailabilityRequest(body) {
   const {

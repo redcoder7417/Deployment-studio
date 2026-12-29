@@ -1,7 +1,7 @@
 import { AppError } from '../../utils/AppError.js';
 import { validatePackageComponents } from '../packages/package.validator.js';
 
-export const MAX_DEPENDENCY_ROOT_COMPONENTS = 100;
+const MAX_DEPENDENCY_ROOT_COMPONENTS = 100;
 
 export function validateAnalyzeDependenciesRequest(body) {
   const {

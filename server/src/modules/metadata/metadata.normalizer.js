@@ -35,7 +35,7 @@ export function computeXmlChecksum(xml, metaXml = null) {
  * Normalizes a Salesforce Metadata API FileProperties entry and merges
  * optional Tooling API supplementary attributes without fabricating values.
  */
-export function normalizeMetadataComponent({
+function normalizeMetadataComponent({
   organizationId,
   metadataType,
   metadataItem,

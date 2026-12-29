@@ -4,8 +4,6 @@ import {
 } from '../../utils/metadataCatalog';
 import CategorizedMetadataSelect from './CategorizedMetadataSelect';
 
-export const DEFAULT_METADATA_CATEGORIES = FULL_METADATA_CATALOG;
-
 const CORE_SET = new Set(CORE_METADATA_NAMES);
 
 export default function MetadataTypeSelector({

@@ -237,7 +237,3 @@ export function resolveDynamicMetadataTypeConfig(typeName, sfInfo = null) {
     isCore: false,
   };
 }
-
-export function isSupportedMetadataType(typeName) {
-  return TYPE_MAP.has(typeName);
-}

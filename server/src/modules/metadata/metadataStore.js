@@ -362,16 +362,6 @@ export async function upsertInventorySnapshot(
   };
 }
 
-export async function saveCachedInventory(orgId, metadataType, payload) {
-  return upsertInventorySnapshot(orgId, metadataType, {
-    components: payload.components || [],
-    syncMode: payload.syncMode || 'full',
-    source: payload.source || 'Metadata API',
-    warnings: payload.warnings || [],
-    retrievedAt: payload.retrievedAt || new Date().toISOString(),
-  });
-}
-
 export async function recordFailedSync(
   orgId,
   metadataType,

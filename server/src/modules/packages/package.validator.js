@@ -5,7 +5,7 @@ import {
   validateMetadataType,
 } from '../metadata/metadata.validator.js';
 
-export const MAX_PACKAGE_COMPONENTS = 500;
+const MAX_PACKAGE_COMPONENTS = 500;
 const API_VERSION_REGEX = /^\d{2}\.0$/;
 const ALLOWED_CHANGE_TYPES = new Set(['Added', 'Modified', 'Deleted', 'Unchanged']);
 

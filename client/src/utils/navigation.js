@@ -142,7 +142,7 @@ export const SIDEBAR_GROUPS = [
   },
 ];
 
-export const ALL_NAV_ITEMS = SIDEBAR_GROUPS.flatMap((group) => group.items);
+const ALL_NAV_ITEMS = SIDEBAR_GROUPS.flatMap((group) => group.items);
 
 export function getRouteMeta(pathname) {
   if (pathname === '/') {
