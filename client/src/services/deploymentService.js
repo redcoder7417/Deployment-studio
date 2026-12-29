@@ -1,0 +1,59 @@
+import api from './api';
+
+const DEPLOY_TIMEOUT = 90000;
+
+const deploymentService = {
+  async startJob(payload) {
+    const response = await api.post('/deployments', payload, {
+      timeout: DEPLOY_TIMEOUT,
+    });
+    return response.data;
+  },
+
+  async listJobs({
+    operationType = null,
+    status = null,
+    targetOrgId = null,
+    search = null,
+    limit = 50,
+  } = {}) {
+    const response = await api.get('/deployments', {
+      params: {
+        ...(operationType ? { operationType } : {}),
+        ...(status ? { status } : {}),
+        ...(targetOrgId ? { targetOrgId } : {}),
+        ...(search ? { search } : {}),
+        limit,
+      },
+    });
+    return response.data;
+  },
+
+  async getJob(jobId) {
+    const response = await api.get(
+      `/deployments/${encodeURIComponent(jobId)}`
+    );
+    return response.data;
+  },
+
+  async refreshJob(jobId) {
+    const response = await api.post(
+      `/deployments/${encodeURIComponent(jobId)}/refresh`
+    );
+    return response.data;
+  },
+
+  async cancelJob(jobId) {
+    const response = await api.post(
+      `/deployments/${encodeURIComponent(jobId)}/cancel`
+    );
+    return response.data;
+  },
+
+  async getAnalytics() {
+    const response = await api.get('/deployments/analytics');
+    return response.data;
+  },
+};
+
+export default deploymentService;

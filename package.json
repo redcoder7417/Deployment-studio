@@ -1,0 +1,87 @@
+{
+  "name": "deploy-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Deploy Studio — Standalone Salesforce Deployment Intelligence & DevOps Desktop Application",
+  "main": "electron/main.cjs",
+  "author": "Harsh Rajvanshi",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/redcoder7417/Deployment-studio.git"
+  },
+  "homepage": "https://github.com/redcoder7417/Deployment-studio#readme",
+  "scripts": {
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build:client": "npm --prefix client run build",
+    "start": "npm run build:client && node server/src/server.js",
+    "desktop:dev": "npm run build:client && electron .",
+    "test": "npm --prefix server test && npm --prefix client test",
+    "release:win": "npm run build:client && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.deploystudio.desktop",
+    "productName": "Deploy Studio",
+    "copyright": "Copyright © 2026 Harsh Rajvanshi",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "client/dist",
+        "to": "client/dist"
+      },
+      {
+        "from": "server/src",
+        "to": "server/src"
+      },
+      {
+        "from": "server/package.json",
+        "to": "server/package.json"
+      },
+      {
+        "from": "server/node_modules",
+        "to": "server/node_modules"
+      },
+      {
+        "from": "server/.env.example",
+        "to": "server/.env.example"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Deploy Studio"
+    },
+    "portable": {
+      "artifactName": "Deploy-Studio-${version}-Portable-${arch}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  }
+}

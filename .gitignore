@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+.device-key
+
+# Local databases, caches & Salesforce CLI state
+data/
+server/data/
+.sf/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+
+# Excluded internal/private components
+admin-auth-server/
+admin-server/
+
+# Build & release artifacts
+dist/
+client/dist/
+release/
+out/
+*.exe
+*.blockmap
+*.log
+npm-debug.log*
