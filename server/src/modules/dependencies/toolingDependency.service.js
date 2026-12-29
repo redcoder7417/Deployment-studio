@@ -64,6 +64,7 @@ async function resolveComponentIds({
   accessToken,
   apiVersion,
   components,
+  signal,
   toolingClient,
 }) {
   const idToComp = new Map();
@@ -107,6 +108,7 @@ async function resolveComponentIds({
         soql,
         apiVersion,
         maxPages: 2,
+        signal,
       });
 
       const byName = new Map();
@@ -143,6 +145,7 @@ export async function fetchToolingComponentDependencies({
   accessToken,
   apiVersion,
   components = [],
+  signal = undefined,
   toolingClient = { queryTooling },
 }) {
   if (!components || components.length === 0) {
@@ -155,6 +158,7 @@ export async function fetchToolingComponentDependencies({
     accessToken,
     apiVersion,
     components: bounded,
+    signal,
     toolingClient,
   });
 
@@ -210,6 +214,7 @@ export async function fetchToolingComponentDependencies({
         soql,
         apiVersion,
         maxPages: 5,
+        signal,
       });
 
       allRecords.push(...(result.records || []));
@@ -226,6 +231,7 @@ export async function fetchToolingComponentDependencies({
           soql,
           apiVersion,
           maxPages: 3,
+          signal,
         });
 
         for (const rec of result.records || []) {

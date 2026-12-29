@@ -11,6 +11,9 @@ import {
   CheckCircle2,
   Unplug,
   Activity,
+  Key,
+  ShieldCheck,
+  Terminal,
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import PageHeader from '../../components/common/PageHeader';
@@ -334,10 +337,10 @@ export default function OrganizationsPage() {
               onClick={() => handleTestConnection(row)}
               disabled={isTesting}
               title="Verify live connection against Salesforce"
-              className="inline-flex h-7 items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-[#C3C6D7]/70 bg-[#F3F3FE] px-2.5 text-xs font-semibold text-[#191B23] hover:border-[#004AC6]/40 disabled:opacity-60"
             >
               <Activity
-                className={`h-3 w-3 text-slate-500 ${isTesting ? 'animate-pulse' : ''}`}
+                className={`h-3.5 w-3.5 text-[#004AC6] ${isTesting ? 'animate-pulse' : ''}`}
                 aria-hidden="true"
               />
               {isTesting ? 'Testing...' : 'Test'}
@@ -346,9 +349,9 @@ export default function OrganizationsPage() {
               type="button"
               onClick={() => navigate('/metadata-explorer')}
               title="Inspect metadata in Explorer"
-              className="inline-flex h-7 items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="inline-flex h-8 items-center gap-1 rounded-[8px] bg-[#DBE1FF] px-2.5 text-xs font-semibold text-[#182D63] hover:bg-[#DBE1FF]/80"
             >
-              <FolderSearch className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <FolderSearch className="h-3.5 w-3.5" aria-hidden="true" />
               Explore
             </button>
             {row.connectionStatus === 'Connected' && (
@@ -356,9 +359,9 @@ export default function OrganizationsPage() {
                 type="button"
                 onClick={() => handleDisconnect(row)}
                 title="Revoke token and disconnect"
-                className="inline-flex h-7 items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-[#C3C6D7]/70 bg-[#F3F3FE] px-2.5 text-xs font-medium text-[#434655] hover:text-[#191B23]"
               >
-                <Unplug className="h-3 w-3 text-slate-500" aria-hidden="true" />
+                <Unplug className="h-3.5 w-3.5" aria-hidden="true" />
                 Disconnect
               </button>
             )}
@@ -367,9 +370,9 @@ export default function OrganizationsPage() {
               onClick={() => handleRemove(row)}
               aria-label={`Remove ${row.name}`}
               title="Delete organization record"
-              className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-[#BA1A1A] hover:bg-[#FFDAD6]/60"
             >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         );
@@ -389,10 +392,10 @@ export default function OrganizationsPage() {
               type="button"
               onClick={fetchOrganizations}
               disabled={orgsLoading}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              className="stitch-btn-secondary text-xs"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${orgsLoading ? 'animate-spin' : ''}`}
+                className={`h-4 w-4 text-[#004AC6] ${orgsLoading ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
               Refresh
@@ -401,9 +404,9 @@ export default function OrganizationsPage() {
               type="button"
               onClick={handleOpenModal}
               disabled={!backendConnected}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded bg-[#2563EB] px-3.5 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50"
+              className="stitch-btn-primary text-xs"
             >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <Plus className="h-4 w-4" aria-hidden="true" />
               Add Organization
             </button>
           </div>
@@ -459,7 +462,7 @@ export default function OrganizationsPage() {
       )}
 
       {/* Filter Bar */}
-      <div className="mb-4 flex flex-col gap-3 rounded border border-[#E2E8F0] bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="stitch-glass-panel mb-5 flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-1 flex-col gap-2.5 sm:flex-row sm:items-center">
           <SearchInput
             value={searchQuery}
@@ -515,9 +518,9 @@ export default function OrganizationsPage() {
               type="button"
               onClick={handleOpenModal}
               disabled={!backendConnected}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded bg-[#2563EB] px-3.5 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+              className="stitch-btn-primary text-xs"
             >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <Plus className="h-4 w-4" aria-hidden="true" />
               Connect Organization
             </button>
           ) : (
@@ -528,7 +531,7 @@ export default function OrganizationsPage() {
                 setEnvFilter('');
                 setStatusFilter('');
               }}
-              className="rounded border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="stitch-btn-secondary text-xs"
             >
               Reset Filters
             </button>
@@ -542,13 +545,14 @@ export default function OrganizationsPage() {
         onClose={handleCloseModal}
         title="Connect Salesforce Organization"
         subtitle="Authenticate and verify a Salesforce org connection via the Deploy Studio backend."
+        maxWidth="max-w-2xl"
         footer={
           <>
             <button
               type="button"
               onClick={handleCloseModal}
               disabled={isSubmitting}
-              className="h-8.5 rounded border border-[#E2E8F0] bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="stitch-btn-secondary text-xs"
             >
               Cancel
             </button>
@@ -559,7 +563,7 @@ export default function OrganizationsPage() {
                 isSubmitting ||
                 (formData.method === 'oauth' && !oauthConfigured)
               }
-              className="h-8.5 rounded bg-[#2563EB] px-4 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50"
+              className="stitch-btn-primary text-xs"
             >
               {isSubmitting
                 ? 'Verifying...'
@@ -580,17 +584,51 @@ export default function OrganizationsPage() {
             </div>
           )}
 
-          <div>
-            <FilterDropdown
-              id="org-connection-method"
-              label="Connection Method"
-              value={formData.method}
-              onChange={(val) => {
-                setFormError('');
-                setFormData((prev) => ({ ...prev, method: val }));
-              }}
-              options={CONNECTION_METHODS}
-            />
+          <div className="space-y-2">
+            <span className="block text-[12px] font-semibold uppercase tracking-wider text-[#434655]">
+              Connection Method
+            </span>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              {[
+                { value: 'oauth', label: 'OAuth 2.0 Web Flow with PKCE', icon: ShieldCheck },
+                { value: 'token', label: 'Access Token', icon: Key },
+                { value: 'sfdx', label: 'SFDX Auth URL', icon: Terminal },
+              ].map((opt) => {
+                const OptIcon = opt.icon;
+                const active = formData.method === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setFormError('');
+                      setFormData((prev) => ({ ...prev, method: opt.value }));
+                    }}
+                    className={`flex flex-col justify-between gap-2 rounded-[14px] p-3.5 text-left transition-all ${
+                      active
+                        ? 'border-2 border-[#004AC6] bg-[#2563EB]/10 shadow-md shadow-[#2563EB]/15'
+                        : 'border border-[#C3C6D7]/70 bg-[#F3F3FE]/80 hover:border-[#004AC6]/40'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <OptIcon
+                        className={`h-4 w-4 ${active ? 'text-[#004AC6]' : 'text-[#434655]'}`}
+                        aria-hidden="true"
+                      />
+                      {active && (
+                        <span className="rounded-full bg-[#004AC6] px-2 py-0.5 text-[10px] font-semibold text-white">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-headline text-xs font-semibold text-[#191B23]">
+                      {opt.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {formData.method === 'oauth' && !oauthConfigured && (

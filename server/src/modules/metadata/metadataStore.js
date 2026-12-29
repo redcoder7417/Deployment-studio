@@ -133,22 +133,28 @@ export async function getLastSuccessfulSync(orgId, metadataType) {
 export async function getCachedInventory(
   orgId,
   metadataType,
-  { includeDeleted = false } = {}
+  { includeDeleted = false, objectName = null } = {}
 ) {
   const db = getDatabase();
-  const lastSync = await getLastSuccessfulSync(orgId, metadataType);
+  const historyKey = objectName ? `${metadataType}::${objectName}` : metadataType;
+  const lastSync = await getLastSuccessfulSync(orgId, historyKey);
   if (!lastSync) return null;
 
   const stateClause = includeDeleted ? '' : "AND i.inventory_state = 'Active'";
+  const objectClause = objectName ? 'AND LOWER(i.table_enum_or_id) = LOWER(?)' : '';
+  const queryParams = objectName
+    ? [orgId, metadataType, objectName]
+    : [orgId, metadataType];
+
   const rows = db
     .prepare(
       `SELECT i.*, x.xml_sha256
        FROM metadata_inventory i
        LEFT JOIN metadata_xml_cache x ON x.id = i.id
-       WHERE i.organization_id = ? AND i.metadata_type = ? ${stateClause}
+       WHERE i.organization_id = ? AND i.metadata_type = ? ${objectClause} ${stateClause}
        ORDER BY i.full_name ASC`
     )
-    .all(orgId, metadataType);
+    .all(...queryParams);
 
   const components = rows.map((row) =>
     mapInventoryRow(row, row.xml_sha256 || null)
@@ -163,6 +169,7 @@ export async function getCachedInventory(
   return {
     organizationId: orgId,
     metadataType,
+    objectName: objectName || null,
     source: lastSync.source || 'Metadata API',
     count: activeCount,
     deletedCount,
@@ -201,16 +208,24 @@ export async function upsertInventorySnapshot(
     warnings = [],
     startedAt = new Date().toISOString(),
     retrievedAt = new Date().toISOString(),
+    objectName = null,
   }
 ) {
   const db = getDatabase();
   const syncId = `sync-${crypto.randomUUID()}`;
+  const historyKey = objectName ? `${metadataType}::${objectName}` : metadataType;
 
-  const existingRows = db
-    .prepare(
-      'SELECT * FROM metadata_inventory WHERE organization_id = ? AND metadata_type = ?'
-    )
-    .all(orgId, metadataType);
+  const existingRows = objectName
+    ? db
+        .prepare(
+          'SELECT * FROM metadata_inventory WHERE organization_id = ? AND metadata_type = ? AND LOWER(table_enum_or_id) = LOWER(?)'
+        )
+        .all(orgId, metadataType, objectName)
+    : db
+        .prepare(
+          'SELECT * FROM metadata_inventory WHERE organization_id = ? AND metadata_type = ?'
+        )
+        .all(orgId, metadataType);
 
   const existingById = new Map(existingRows.map((r) => [r.id, r]));
   const incomingIds = new Set(components.map((c) => c.id));
@@ -316,7 +331,7 @@ export async function upsertInventorySnapshot(
     insertHistoryStmt.run(
       syncId,
       orgId,
-      metadataType,
+      historyKey,
       syncMode,
       source,
       historyStatus,
@@ -360,11 +375,17 @@ export async function saveCachedInventory(orgId, metadataType, payload) {
 export async function recordFailedSync(
   orgId,
   metadataType,
-  { syncMode = 'full', errorMessage, startedAt = new Date().toISOString() }
+  {
+    syncMode = 'full',
+    errorMessage,
+    startedAt = new Date().toISOString(),
+    objectName = null,
+  }
 ) {
   const db = getDatabase();
   const syncId = `sync-${crypto.randomUUID()}`;
   const completedAt = new Date().toISOString();
+  const historyKey = objectName ? `${metadataType}::${objectName}` : metadataType;
 
   db.prepare(
     `INSERT INTO metadata_sync_history (
@@ -372,7 +393,7 @@ export async function recordFailedSync(
       total_active, added_count, updated_count, deleted_count, unchanged_count,
       warnings_json, error_message, started_at, completed_at
     ) VALUES (?, ?, ?, ?, NULL, 'Failed', 0, 0, 0, 0, 0, '[]', ?, ?, ?)`
-  ).run(syncId, orgId, metadataType, syncMode, errorMessage, startedAt, completedAt);
+  ).run(syncId, orgId, historyKey, syncMode, errorMessage, startedAt, completedAt);
 
   return syncId;
 }

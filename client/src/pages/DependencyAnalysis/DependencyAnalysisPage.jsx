@@ -21,6 +21,7 @@ import {
   Table2,
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
+import { isCancelledError } from '../../services/api';
 import dependencyService from '../../services/dependencyService';
 import packageService from '../../services/packageService';
 import PageHeader from '../../components/common/PageHeader';
@@ -43,7 +44,10 @@ export default function DependencyAnalysisPage() {
     backendConnected,
     packageDraft,
     addPackageComponents,
+    runTrackedOperation,
   } = useAppContext();
+
+  const executeTracked = runTrackedOperation || (async (_meta, task) => task({}));
 
   const connectedOrgs = useMemo(
     () => organizations.filter((o) => o.connectionStatus === 'Connected'),
@@ -223,14 +227,24 @@ export default function DependencyAnalysisPage() {
           : { packageId: selectedInputSource }),
       };
 
-      const res = await dependencyService.analyzeDependencies(payload);
+      const res = await executeTracked(
+        {
+          title: 'Analyzing Metadata Dependencies',
+          stage: 'Inspecting Tooling API, XML references, and package components...',
+        },
+        () => dependencyService.analyzeDependencies(payload)
+      );
       setAnalysis(res.data);
       setSavedAnalyses((prev) => [res.data, ...prev.filter((a) => a.analysisId !== res.data.analysisId)].slice(0, 15));
       if (viewMode === 'graph' && res.data?.analysisId) {
         await loadGraphForAnalysis(res.data.analysisId);
       }
     } catch (err) {
-      setErrorMessage(err.message || 'Dependency analysis failed.');
+      if (isCancelledError(err)) {
+        setErrorMessage('Dependency analysis terminated by user.');
+      } else {
+        setErrorMessage(err.message || 'Dependency analysis failed.');
+      }
     } finally {
       setIsAnalyzing(false);
     }
@@ -604,10 +618,10 @@ export default function DependencyAnalysisPage() {
                 type="button"
                 disabled={isAnalyzing}
                 onClick={handleAnalyze}
-                className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                className="stitch-btn-secondary"
               >
                 <RefreshCw
-                  className={`h-3.5 w-3.5 text-slate-500 ${isAnalyzing ? 'animate-spin' : ''}`}
+                  className={`h-4 w-4 text-[#434655] ${isAnalyzing ? 'animate-spin' : ''}`}
                   aria-hidden="true"
                 />
                 Re-Test
@@ -617,16 +631,16 @@ export default function DependencyAnalysisPage() {
               type="button"
               onClick={() => setHistoryOpen(true)}
               disabled={!backendConnected}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              className="stitch-btn-secondary"
             >
-              <History className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <History className="h-4 w-4 text-[#434655]" aria-hidden="true" />
               Analysis History
             </button>
             {analysis && summary.missingFromPackageCount > 0 && (
               <button
                 type="button"
                 onClick={handleAddMissingToPackage}
-                className="inline-flex h-8.5 items-center gap-1.5 rounded bg-[#2563EB] px-3.5 text-xs font-medium text-white hover:bg-[#1D4ED8]"
+                className="stitch-btn-primary"
               >
                 <PackagePlus className="h-3.5 w-3.5" aria-hidden="true" />
                 Add Missing to Package ({summary.missingFromPackageCount})
@@ -662,7 +676,7 @@ export default function DependencyAnalysisPage() {
       ) : (
         <>
           {/* Controls Panel */}
-          <div className="mb-4 rounded border border-[#E2E8F0] bg-white p-4">
+          <div className="stitch-glass-panel mb-4 p-5">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
               <div className="md:col-span-4">
                 <FilterDropdown
@@ -705,9 +719,9 @@ export default function DependencyAnalysisPage() {
                   type="button"
                   onClick={handleAnalyze}
                   disabled={!canRunAnalysis || isAnalyzing}
-                  className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded bg-[#2563EB] px-3 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="stitch-btn-primary w-full"
                 >
-                  <Network className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Network className="h-4 w-4" aria-hidden="true" />
                   {isAnalyzing ? 'Analyzing...' : 'Analyze'}
                 </button>
               </div>
@@ -766,7 +780,7 @@ export default function DependencyAnalysisPage() {
           </div>
 
           {/* Honesty & Confidence Notice */}
-          <div className="mb-4 flex items-start gap-2 rounded border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs text-slate-700">
+          <div className="mb-4 flex items-start gap-2 rounded-[14px] border border-[#2563EB]/20 bg-[#DBE1FF]/35 px-4 py-2.5 text-xs text-[#191B23]">
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" aria-hidden="true" />
             <span>
               Dependency detection distinguishes <strong>Verified</strong> (Salesforce Tooling API / explicit XML tags),{' '}
@@ -870,15 +884,15 @@ export default function DependencyAnalysisPage() {
               </div>
 
               {/* View Mode Switcher (Table vs Dependency Graph & Deployment Layers) */}
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded border border-[#E2E8F0] bg-white px-3.5 py-2.5">
-                <div className="inline-flex rounded border border-[#E2E8F0] bg-slate-50 p-0.5">
+              <div className="stitch-glass-panel mb-4 flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="inline-flex rounded-[12px] border border-[#C3C6D7]/60 bg-[#F3F3FE] p-1">
                   <button
                     type="button"
                     onClick={() => handleSwitchView('table')}
-                    className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition-colors ${
+                    className={`inline-flex items-center gap-1.5 rounded-[9px] px-3.5 py-1.5 text-xs font-semibold transition-all ${
                       viewMode === 'table'
-                        ? 'bg-[#2563EB] text-white'
-                        : 'text-slate-700 hover:bg-white'
+                        ? 'bg-[#004AC6] text-white shadow-sm shadow-[#2563EB]/25'
+                        : 'text-[#434655] hover:bg-white/80'
                     }`}
                   >
                     <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -887,10 +901,10 @@ export default function DependencyAnalysisPage() {
                   <button
                     type="button"
                     onClick={() => handleSwitchView('graph')}
-                    className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition-colors ${
+                    className={`inline-flex items-center gap-1.5 rounded-[9px] px-3.5 py-1.5 text-xs font-semibold transition-all ${
                       viewMode === 'graph'
-                        ? 'bg-[#2563EB] text-white'
-                        : 'text-slate-700 hover:bg-white'
+                        ? 'bg-[#004AC6] text-white shadow-sm shadow-[#2563EB]/25'
+                        : 'text-[#434655] hover:bg-white/80'
                     }`}
                   >
                     <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
@@ -942,7 +956,7 @@ export default function DependencyAnalysisPage() {
               {viewMode === 'table' ? (
                 <>
                   {/* Filter Bar */}
-                  <div className="mb-4 flex flex-col gap-3 rounded border border-[#E2E8F0] bg-white p-3.5 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="stitch-glass-panel mb-4 flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
                     <div className="flex flex-1 flex-col gap-2.5 sm:flex-row sm:items-center">
                       <SearchInput
                         value={searchQuery}
@@ -973,9 +987,9 @@ export default function DependencyAnalysisPage() {
                         <button
                           type="button"
                           onClick={handleAddSelectedToDraft}
-                          className="inline-flex h-8 items-center gap-1.5 rounded border border-[#2563EB] bg-blue-50 px-3 text-xs font-medium text-[#2563EB] hover:bg-blue-100"
+                          className="stitch-btn-secondary border-[#2563EB]/40 bg-[#DBE1FF]/40 text-[#004AC6]"
                         >
-                          <PackagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                          <PackagePlus className="h-4 w-4" aria-hidden="true" />
                           Add Selected ({selectedEdgeIds.length})
                         </button>
                       )}
@@ -992,7 +1006,7 @@ export default function DependencyAnalysisPage() {
                                 : null
                             )
                           }
-                          className="inline-flex h-8 items-center gap-1.5 rounded border border-emerald-600 bg-emerald-600 px-3 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                          className="stitch-btn-primary"
                         >
                           <Save className="h-3.5 w-3.5" aria-hidden="true" />
                           {savingToPackage

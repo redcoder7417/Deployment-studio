@@ -307,7 +307,7 @@ export async function startValidationOrDeployment(
     startDeployFn = startDeploy,
     checkDeployStatusFn = checkDeployStatus,
     pollIntervalMs = 2000,
-    maxPolls = 45,
+    maxPolls = 180,
   } = {}
 ) {
   const operationType =

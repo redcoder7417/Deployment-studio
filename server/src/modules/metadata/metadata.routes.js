@@ -4,6 +4,7 @@ import {
   getMetadataComponentsHandler,
   getMetadataSyncHistoryHandler,
   getMetadataTypesHandler,
+  getObjectFieldsHandler,
   getRetrievalStatusHandler,
   retrieveMetadataHandler,
 } from './metadata.controller.js';
@@ -11,6 +12,7 @@ import {
 const router = Router({ mergeParams: true });
 
 router.get('/types', getMetadataTypesHandler);
+router.get('/objects/:objectName/fields', getObjectFieldsHandler);
 router.get('/components', getMetadataComponentsHandler);
 router.get('/components/:type/:fullName', getComponentDetailsHandler);
 router.get('/history', getMetadataSyncHistoryHandler);

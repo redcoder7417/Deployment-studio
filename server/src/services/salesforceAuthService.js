@@ -11,6 +11,7 @@ import {
   findOrganizationByIdRaw,
   updateOrganizationRecord,
 } from './organizationStore.js';
+import { isOperationCancelledError } from '../utils/operationRegistry.js';
 
 export { AppError };
 
@@ -114,7 +115,7 @@ export async function verifyAccessToken(rawInstanceUrl, accessToken) {
   try {
     const userInfoResp = await axios.get(
       `${instanceUrl}/services/oauth2/userinfo`,
-      { headers, timeout: 15000 }
+      { headers, timeout: 45000 }
     );
 
     const userInfo = userInfoResp.data || {};
@@ -122,7 +123,7 @@ export async function verifyAccessToken(rawInstanceUrl, accessToken) {
     // Confirm REST API access for the configured API version
     await axios.get(
       `${instanceUrl}/services/data/v${env.sfApiVersion}/`,
-      { headers, timeout: 15000 }
+      { headers, timeout: 45000 }
     );
 
     return {
@@ -194,7 +195,7 @@ export async function exchangeOAuthCode({ code, state }) {
       form.toString(),
       {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        timeout: 15000,
+        timeout: 45000,
       }
     );
     tokenData = response.data;
@@ -307,7 +308,7 @@ export async function refreshAccessToken({
       form.toString(),
       {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        timeout: 15000,
+        timeout: 45000,
       }
     );
 
@@ -336,7 +337,7 @@ export async function revokeSalesforceToken(instanceUrl, token) {
     const form = new URLSearchParams({ token });
     await axios.post(`${validOrigin}/services/oauth2/revoke`, form.toString(), {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      timeout: 10000,
+      timeout: 20000,
     });
   } catch {
     // Best-effort revocation; local removal/disconnect still proceeds
@@ -403,6 +404,9 @@ export async function withOrgAuthRetry(orgId, operationFn) {
   try {
     return await operationFn(creds);
   } catch (error) {
+    if (isOperationCancelledError(error)) {
+      throw error;
+    }
     const isExpired =
       error?.code === 'INVALID_SF_TOKEN' || error?.statusCode === 401;
 

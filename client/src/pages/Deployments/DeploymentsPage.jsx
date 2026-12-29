@@ -9,6 +9,7 @@ import {
   Rocket,
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
+import { isCancelledError } from '../../services/api';
 import packageService from '../../services/packageService';
 import deploymentService from '../../services/deploymentService';
 import PageHeader from '../../components/common/PageHeader';
@@ -26,7 +27,10 @@ export default function DeploymentsPage() {
     packageDraft,
     refreshDeployments,
     openAiAgent,
+    runTrackedOperation,
   } = useAppContext();
+
+  const executeTracked = runTrackedOperation || (async (_meta, task) => task({}));
 
   const connectedOrgs = useMemo(
     () => organizations.filter((o) => o.connectionStatus === 'Connected'),
@@ -181,13 +185,23 @@ export default function DeploymentsPage() {
           : { packageId: selectedSource }),
       };
 
-      const res = await deploymentService.startJob(payload);
+      const res = await executeTracked(
+        {
+          title: 'Executing Salesforce Deployment',
+          stage: 'Packaging and submitting deployment to target organization...',
+        },
+        () => deploymentService.startJob(payload)
+      );
       setActiveJob(res.data);
       setConfirmOpen(false);
       setConfirmChecked(false);
       refreshDeployments?.();
     } catch (err) {
-      setErrorMessage(err.message || 'Deployment failed to start.');
+      if (isCancelledError(err)) {
+        setErrorMessage('Deployment submission terminated by user.');
+      } else {
+        setErrorMessage(err.message || 'Deployment failed to start.');
+      }
       setConfirmOpen(false);
     } finally {
       setIsSubmitting(false);
@@ -200,20 +214,20 @@ export default function DeploymentsPage() {
         title="Deployments"
         description="Execute controlled Salesforce Metadata API deployments with rollback options and explicit confirmation."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => navigate('/risk-validation')}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="stitch-btn-secondary"
             >
               Risk & Validation
             </button>
             <button
               type="button"
               onClick={() => navigate('/process-monitor')}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="stitch-btn-secondary"
             >
-              <ExternalLink className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <ExternalLink className="h-4 w-4 text-[#434655]" aria-hidden="true" />
               Process Monitor
             </button>
           </div>
@@ -237,7 +251,7 @@ export default function DeploymentsPage() {
         />
       ) : (
         <>
-          <div className="mb-5 rounded border border-[#E2E8F0] bg-white p-4">
+          <div className="stitch-glass-panel mb-5 p-5">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
               <div className="md:col-span-4">
                 <FilterDropdown
@@ -330,9 +344,9 @@ export default function DeploymentsPage() {
                     setConfirmOpen(true);
                   }}
                   disabled={!canDeploy || isSubmitting}
-                  className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded bg-[#2563EB] px-3 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                  className="stitch-btn-primary w-full"
                 >
-                  <Rocket className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Rocket className="h-4 w-4" aria-hidden="true" />
                   Deploy Package
                 </button>
               </div>
@@ -380,8 +394,8 @@ export default function DeploymentsPage() {
           )}
 
           {activeJob ? (
-            <div className="rounded border border-[#E2E8F0] bg-white p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
+            <div className="stitch-glass-card p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C3C6D7]/50 pb-3">
                 <div className="flex items-center gap-2">
                   <Rocket className="h-4 w-4 text-[#2563EB]" aria-hidden="true" />
                   <h2 className="text-sm font-semibold text-slate-900">
@@ -473,7 +487,7 @@ export default function DeploymentsPage() {
             <button
               type="button"
               onClick={() => setConfirmOpen(false)}
-              className="rounded border border-[#E2E8F0] bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="stitch-btn-secondary"
             >
               Cancel
             </button>
@@ -481,7 +495,7 @@ export default function DeploymentsPage() {
               type="button"
               onClick={handleConfirmAndDeploy}
               disabled={!confirmChecked || isSubmitting}
-              className="rounded bg-[#2563EB] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+              className="stitch-btn-primary"
             >
               {isSubmitting ? 'Deploying...' : 'Confirm & Deploy'}
             </button>

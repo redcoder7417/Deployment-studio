@@ -177,9 +177,9 @@ export default function ProcessMonitorPage() {
           <button
             type="button"
             onClick={fetchJobs}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="stitch-btn-secondary text-xs"
           >
-            <RefreshCw className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+            <RefreshCw className="h-4 w-4 text-[#004AC6]" aria-hidden="true" />
             Refresh
           </button>
         }
@@ -195,7 +195,7 @@ export default function ProcessMonitorPage() {
         </div>
       )}
 
-      <div className="mb-4 flex items-center justify-between rounded border border-[#E2E8F0] bg-white p-3.5">
+      <div className="stitch-glass-panel mb-5 flex items-center justify-between p-4">
         <FilterDropdown
           id="pm-status-filter"
           value={statusFilter}
@@ -224,7 +224,7 @@ export default function ProcessMonitorPage() {
             />
           </div>
 
-          <div className="rounded border border-[#E2E8F0] bg-white p-4 lg:col-span-5">
+          <div className="stitch-glass-card p-5 lg:col-span-5">
             {!selectedJob ? (
               <div className="py-10 text-center text-xs text-slate-500">
                 Select any job on the left to inspect its event log and component details.

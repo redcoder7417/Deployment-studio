@@ -14,6 +14,7 @@ vi.mock('../../services/metadataService', () => ({
   default: {
     getMetadataTypes: vi.fn(),
     getMetadataComponents: vi.fn(),
+    getObjectFields: vi.fn(),
     getSyncHistory: vi.fn(),
     checkAvailability: vi.fn(),
     retrieveMetadata: vi.fn(),
@@ -420,5 +421,104 @@ describe('MetadataExplorerPage', () => {
     await user.type(screen.getByLabelText('Filter from date'), '2026-12-01');
     expect(screen.getByText('BillingService')).toBeInTheDocument();
     expect(screen.queryByText('AccountController')).not.toBeInTheDocument();
+  });
+
+  it('fetches CustomObjects first then fetches fields for selected Object in two-step CustomField flow', async () => {
+    const user = userEvent.setup();
+
+    metadataService.getMetadataComponents.mockImplementation(async (_orgId, typeName) => {
+      if (typeName === 'CustomObject') {
+        return {
+          success: true,
+          data: {
+            organizationId: 'org-1',
+            metadataType: 'CustomObject',
+            source: 'Metadata API',
+            count: 2,
+            components: [
+              { id: 'obj-1', name: 'Account', fullName: 'Account', metadataType: 'CustomObject', status: 'Available' },
+              { id: 'obj-2', name: 'Invoice__c', fullName: 'Invoice__c', metadataType: 'CustomObject', status: 'Available' },
+            ],
+          },
+        };
+      }
+      return {
+        success: true,
+        data: {
+          organizationId: 'org-1',
+          metadataType: 'ApexClass',
+          source: 'Metadata API + Tooling API',
+          count: 2,
+          cached: false,
+          retrievedAt: '2026-12-16T09:00:00.000Z',
+          warnings: [],
+          components: MOCK_APEX_COMPONENTS,
+        },
+      };
+    });
+
+    metadataService.getObjectFields.mockResolvedValue({
+      success: true,
+      data: {
+        organizationId: 'org-1',
+        metadataType: 'CustomField',
+        objectName: 'Account',
+        source: 'SObject Describe + Tooling API',
+        count: 1,
+        retrievedAt: '2026-12-29T09:00:00.000Z',
+        warnings: [],
+        components: [
+          {
+            id: 'org-1::CustomField::Account.Tier__c',
+            name: 'Tier__c',
+            fullName: 'Account.Tier__c',
+            type: 'CustomField',
+            metadataType: 'CustomField',
+            source: 'SObject Describe + Tooling API',
+            apiVersion: null,
+            namespacePrefix: null,
+            lastModifiedDate: '2026-12-18T10:00:00.000Z',
+            status: 'Custom Field',
+            hasXml: false,
+          },
+        ],
+      },
+    });
+
+    renderExplorer();
+
+    await waitFor(() => {
+      expect(screen.getByText('AccountController')).toBeInTheDocument();
+    });
+
+    // Switch to Custom Fields tab: Step 1 fetches CustomObject list (never org-wide CustomField listMetadata)
+    await user.click(screen.getByRole('tab', { name: /Custom Fields/i }));
+
+    await waitFor(() => {
+      expect(metadataService.getMetadataComponents).toHaveBeenCalledWith(
+        'org-1',
+        'CustomObject',
+        expect.any(Object)
+      );
+      expect(screen.getByText(/Two-Step CustomField Loading/i)).toBeInTheDocument();
+    });
+
+    expect(metadataService.getMetadataComponents).not.toHaveBeenCalledWith(
+      'org-1',
+      'CustomField',
+      expect.anything()
+    );
+
+    const objSelect = screen.getByLabelText('Select Salesforce Object');
+    await user.selectOptions(objSelect, 'Account');
+
+    await waitFor(() => {
+      expect(metadataService.getObjectFields).toHaveBeenCalledWith(
+        'org-1',
+        'Account',
+        expect.objectContaining({ refresh: false })
+      );
+      expect(screen.getByText('Account.Tier__c')).toBeInTheDocument();
+    });
   });
 });

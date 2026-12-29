@@ -1,6 +1,10 @@
 import { findOrganizationByIdRaw } from '../../services/organizationStore.js';
 import { withOrgAuthRetry } from '../../services/salesforceAuthService.js';
 import { AppError } from '../../utils/AppError.js';
+import {
+  isOperationCancelledError,
+  throwIfAborted,
+} from '../../utils/operationRegistry.js';
 import { deriveLogicalName } from '../metadata/metadata.normalizer.js';
 import {
   listMetadataComponents,
@@ -72,8 +76,10 @@ export async function analyzeDependencies(
     retrieveFn = retrieveMetadataComponents,
     listComponentsFn = listMetadataComponents,
     getXmlCacheFn = getComponentXmlCache,
+    signal = undefined,
   } = {}
 ) {
+  throwIfAborted(signal);
   const {
     packageId,
     sourceOrgId,
@@ -138,12 +144,13 @@ export async function analyzeDependencies(
   try {
     let apexInv = await getCachedInventory(sourceOrgId, 'ApexClass');
     if (!apexInv && rootComponents.some((c) => c.metadataType === 'ApexClass' || c.metadataType === 'ApexTrigger')) {
-      apexInv = await listComponentsFn(sourceOrgId, 'ApexClass', { refresh: false });
+      apexInv = await listComponentsFn(sourceOrgId, 'ApexClass', { refresh: false, signal });
     }
     for (const cls of apexInv?.components || []) {
       knownApexClassMap.set(cls.fullName.toLowerCase(), cls.fullName);
     }
-  } catch {
+  } catch (err) {
+    if (isOperationCancelledError(err)) throw err;
     // Optional enrichment for Apex identifier matching
   }
 
@@ -178,6 +185,7 @@ export async function analyzeDependencies(
   let toolingEdges = [];
   let toolingSupported = false;
   if (useToolingDependencyApi) {
+    throwIfAborted(signal);
     try {
       const toolingRes = await authRunner(sourceOrgId, (creds) =>
         toolingDepFetcher({
@@ -185,6 +193,7 @@ export async function analyzeDependencies(
           accessToken: creds.accessToken,
           apiVersion: creds.apiVersion,
           components: enrichedRoots,
+          signal,
         })
       );
       toolingSupported = Boolean(toolingRes.supported);
@@ -193,6 +202,7 @@ export async function analyzeDependencies(
         warnings.push(toolingRes.warning);
       }
     } catch (err) {
+      if (isOperationCancelledError(err)) throw err;
       warnings.push(
         `Tooling API dependency query skipped: ${err.message}`
       );
@@ -233,12 +243,13 @@ export async function analyzeDependencies(
 
   for (const [metadataType, names] of missingXmlByType.entries()) {
     for (let i = 0; i < names.length; i += MAX_RETRIEVE_COMPONENTS) {
+      throwIfAborted(signal);
       const batch = names.slice(i, i + MAX_RETRIEVE_COMPONENTS);
       try {
         const retrieved = await retrieveFn(
           sourceOrgId,
           { metadataType, fullNames: batch },
-          { asyncMode: false }
+          { asyncMode: false, retrievalDeps: { signal } }
         );
         for (const item of retrieved.components || []) {
           if (item.hasXml && item.xml) {
@@ -255,6 +266,7 @@ export async function analyzeDependencies(
           }
         }
       } catch (err) {
+        if (isOperationCancelledError(err)) throw err;
         warnings.push(
           `XML retrieval for ${metadataType} (${batch.join(', ')}) failed: ${err.message}`
         );

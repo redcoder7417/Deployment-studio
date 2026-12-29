@@ -1,3 +1,5 @@
+import { isOperationCancelledError } from '../utils/operationRegistry.js';
+
 export function notFoundHandler(req, res) {
   res.status(404).json({
     success: false,
@@ -7,8 +9,13 @@ export function notFoundHandler(req, res) {
 }
 
 export function errorHandler(err, req, res, _next) {
-  const statusCode = err.statusCode || 500;
-  const code = err.code || 'INTERNAL_SERVER_ERROR';
+  if (res.headersSent) {
+    return;
+  }
+
+  const cancelled = isOperationCancelledError(err);
+  const statusCode = cancelled ? 499 : err.statusCode || 500;
+  const code = cancelled ? 'OPERATION_CANCELLED' : err.code || 'INTERNAL_SERVER_ERROR';
 
   if (statusCode >= 500) {
     console.error('[Deploy Studio API Error]', err);

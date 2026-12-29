@@ -7,7 +7,9 @@ import {
 
 export async function assistHandler(req, res, next) {
   try {
-    const result = await assistWithDeploymentContext(req.body || {});
+    const result = await assistWithDeploymentContext(req.body || {}, {
+      signal: req.operationSignal,
+    });
     res.json({ success: true, data: result });
   } catch (error) {
     next(error);
@@ -16,7 +18,9 @@ export async function assistHandler(req, res, next) {
 
 export async function agentChatHandler(req, res, next) {
   try {
-    const result = await chatWithAppAgent(req.body || {});
+    const result = await chatWithAppAgent(req.body || {}, {
+      signal: req.operationSignal,
+    });
     res.json({ success: true, data: result });
   } catch (error) {
     next(error);

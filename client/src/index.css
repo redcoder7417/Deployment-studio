@@ -1,25 +1,44 @@
 @import "tailwindcss";
 @theme {
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-    Oxygen, Ubuntu, Cantarell, sans-serif;
-  --color-app-bg: #F5F6F8;
-  --color-sidebar: #172B4D;
-  --color-sidebar-hover: #1E3A63;
-  --color-sidebar-active: #2563EB;
-  --color-primary: #2563EB;
-  --color-primary-hover: #1D4ED8;
-  --color-border: #E2E8F0;
+  --font-sans: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-headline: 'Red Hat Text', 'Instrument Sans', sans-serif;
+  --font-display: 'Red Hat Text', 'Instrument Sans', sans-serif;
+  --font-mono: 'Red Hat Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-app-bg: #F4F7FB;
+  --color-primary: #004AC6;
+  --color-primary-container: #2563EB;
+  --color-on-primary-container: #EEEFFF;
+  --color-secondary: #495C95;
+  --color-secondary-container: #DBE1FF;
+  --color-on-secondary-container: #182D63;
+  --color-surface-low: #F3F3FE;
+  --color-surface-container: #EDEDF9;
+  --color-surface-high: #E7E7F3;
+  --color-outline-variant: #C3C6D7;
+  --color-on-surface: #191B23;
+  --color-on-surface-variant: #434655;
+  --color-border: #C3C6D7;
 }
 
 @layer base {
-
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #F5F6F8;
-    color: #1E293B;
+    background-color: #F4F7FB;
+    background-image: linear-gradient(135deg, #F4F7FB 0%, #F3F3FE 55%, rgba(219, 225, 255, 0.48) 100%);
+    background-attachment: fixed;
+    color: #191B23;
     font-size: 16px;
     line-height: 1.5;
+  }
+
+  h1, h2, h3, .font-headline, .font-display {
+    font-family: var(--font-headline);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
   }
 
   /* Subtle enterprise scrollbars */
@@ -33,11 +52,48 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #CBD5E1;
+    background: #C3C6D7;
     border-radius: 3px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: #94A3B8;
+    background: #737686;
+  }
+}
+
+@keyframes stitchProgressSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.stitch-indeterminate-bar {
+  animation: stitchProgressSlide 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@layer components {
+  .stitch-glass-card {
+    @apply rounded-[16px] bg-white/85 backdrop-blur-xl border border-[#C3C6D7]/55 shadow-[0_8px_24px_rgba(0,74,198,0.06)];
+  }
+
+  .stitch-glass-panel {
+    @apply rounded-[16px] bg-white/85 backdrop-blur-xl border border-[#C3C6D7]/60 shadow-[0_4px_16px_rgba(0,74,198,0.05)];
+  }
+
+  .stitch-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-[12px] bg-[#004AC6] text-white font-semibold shadow-lg shadow-[#2563EB]/30 ring-1 ring-[#2563EB]/40 hover:bg-[#2563EB] active:scale-95 transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed;
+    font-family: var(--font-headline);
+  }
+
+  .stitch-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-[12px] bg-white/85 backdrop-blur-md text-[#191B23] font-medium border border-[#C3C6D7]/75 shadow-sm hover:bg-[#F3F3FE] hover:border-[#004AC6]/40 active:scale-95 transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .stitch-btn-destructive {
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-[12px] bg-[#BA1A1A] text-white font-semibold shadow-lg shadow-[#BA1A1A]/30 ring-1 ring-[#BA1A1A]/40 hover:opacity-95 active:scale-95 transition-all duration-150 disabled:opacity-60 disabled:cursor-not-allowed;
+    font-family: var(--font-headline);
   }
 }

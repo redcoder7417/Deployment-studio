@@ -8,7 +8,9 @@ import {
 
 export async function analyzeDependenciesHandler(req, res, next) {
   try {
-    const result = await analyzeDependencies(req.body);
+    const result = await analyzeDependencies(req.body, {
+      signal: req.operationSignal,
+    });
     res.status(201).json({
       success: true,
       data: result,

@@ -1,7 +1,9 @@
 import {
+  describeSObject,
   describeToolingSObject,
   queryTooling,
 } from '../../integrations/salesforce/toolingApi.client.js';
+import { isOperationCancelledError } from '../../utils/operationRegistry.js';
 
 /**
  * Fetches supplementary Tooling API attributes for supported metadata types
@@ -14,6 +16,7 @@ export async function fetchToolingSupplement({
   apiVersion,
   typeConfig,
   modifiedSince = null,
+  signal = undefined,
   toolingClient = { describeToolingSObject, queryTooling },
 }) {
   if (!typeConfig?.toolingSObject) {
@@ -30,6 +33,7 @@ export async function fetchToolingSupplement({
       accessToken,
       sobjectType: typeConfig.toolingSObject,
       apiVersion,
+      signal,
     });
 
     if (!described.queryable) {
@@ -64,6 +68,7 @@ export async function fetchToolingSupplement({
       accessToken,
       soql,
       apiVersion,
+      signal,
     });
 
     const recordsByFullName = {};
@@ -87,10 +92,77 @@ export async function fetchToolingSupplement({
       enriched: true,
     };
   } catch (error) {
+    if (isOperationCancelledError(error)) {
+      throw error;
+    }
     return {
       recordsByFullName: {},
       warning: `Tooling API supplementary data unavailable: ${error.message}`,
       enriched: false,
     };
   }
+}
+
+/**
+ * Fetches fields for a specific Salesforce object (two-step Object -> Fields workflow)
+ * using REST SObject Describe plus optional Tooling API CustomField enrichment.
+ */
+export async function fetchObjectFieldsViaRestAndTooling({
+  instanceUrl,
+  accessToken,
+  apiVersion,
+  objectName,
+  signal = undefined,
+  restClient = { describeSObject, queryTooling },
+}) {
+  const described = await restClient.describeSObject({
+    instanceUrl,
+    accessToken,
+    sobjectType: objectName,
+    apiVersion,
+    signal,
+  });
+
+  const toolingByDeveloperName = new Map();
+  let toolingWarning = null;
+  let toolingEnriched = false;
+
+  try {
+    const safeObj = String(objectName).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const soql = `SELECT Id, DeveloperName, NamespacePrefix, LastModifiedDate FROM CustomField WHERE TableEnumOrId = '${safeObj}'`;
+    const toolingRes = await restClient.queryTooling({
+      instanceUrl,
+      accessToken,
+      soql,
+      apiVersion,
+      signal,
+    });
+    for (const rec of toolingRes.records || []) {
+      if (rec?.DeveloperName) {
+        const apiName = rec.NamespacePrefix
+          ? `${rec.NamespacePrefix}__${rec.DeveloperName}__c`
+          : `${rec.DeveloperName}__c`;
+        toolingByDeveloperName.set(apiName.toLowerCase(), rec);
+        toolingByDeveloperName.set(rec.DeveloperName.toLowerCase(), rec);
+      }
+    }
+    toolingEnriched = true;
+  } catch (err) {
+    if (isOperationCancelledError(err)) {
+      throw err;
+    }
+    toolingWarning = `Tooling API field timestamps unavailable (${err.message}); showing live SObject Describe fields.`;
+  }
+
+  return {
+    object: {
+      name: described.name,
+      label: described.label,
+      custom: described.custom,
+    },
+    fields: described.fields || [],
+    toolingByDeveloperName,
+    toolingEnriched,
+    warning: toolingWarning,
+  };
 }

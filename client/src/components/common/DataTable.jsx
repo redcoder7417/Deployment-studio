@@ -53,17 +53,17 @@ export default function DataTable({
   const endIdx = pageSize > 0 ? Math.min(safePage * pageSize, totalItems) : totalItems;
 
   return (
-    <div className="overflow-hidden rounded border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+    <div className="overflow-hidden rounded-[16px] border border-[#C3C6D7]/60 bg-white/85 shadow-[0_8px_24px_rgba(0,74,198,0.05)] backdrop-blur-xl">
       <div className="overflow-x-auto">
         <table className="min-w-full border-collapse text-left text-sm">
           <thead>
-            <tr className="border-b border-[#E2E8F0] bg-slate-50">
+            <tr className="border-b border-[#C3C6D7]/60 bg-[#F3F3FE]/85">
               {columns.map((col) => (
                 <th
                   key={col.key}
                   scope="col"
                   style={col.width ? { width: col.width } : undefined}
-                  className={`px-3.5 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-600 whitespace-nowrap ${
+                  className={`px-4 py-3 text-[12px] font-semibold uppercase tracking-wide text-[#434655] whitespace-nowrap ${
                     col.align === 'right'
                       ? 'text-right'
                       : col.align === 'center'
@@ -76,7 +76,7 @@ export default function DataTable({
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#E2E8F0] bg-white">
+          <tbody className="divide-y divide-[#C3C6D7]/40 bg-transparent">
             {visibleRows.map((row, idx) => {
               const keyValue =
                 typeof rowKey === 'function' ? rowKey(row) : row[rowKey] || idx;
@@ -84,14 +84,14 @@ export default function DataTable({
                 <tr
                   key={keyValue}
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
-                  className={`transition-colors hover:bg-slate-50/80 ${
+                  className={`transition-colors hover:bg-[#F3F3FE]/65 ${
                     onRowClick ? 'cursor-pointer' : ''
                   }`}
                 >
                   {columns.map((col) => (
                     <td
                       key={col.key}
-                      className={`px-3.5 py-2.5 text-[13px] text-slate-700 ${
+                      className={`px-4 py-3 text-[13px] text-[#191B23] ${
                         col.align === 'right'
                           ? 'text-right'
                           : col.align === 'center'
@@ -110,30 +110,30 @@ export default function DataTable({
       </div>
 
       {pageSize > 0 && totalItems > pageSize && (
-        <div className="flex items-center justify-between border-t border-[#E2E8F0] bg-slate-50/60 px-3.5 py-2 text-xs text-slate-600">
+        <div className="flex items-center justify-between border-t border-[#C3C6D7]/50 bg-[#F3F3FE]/70 px-4 py-3 text-xs text-[#434655]">
           <span>
-            Showing <strong className="text-slate-800">{startIdx}</strong>–
-            <strong className="text-slate-800">{endIdx}</strong> of{' '}
-            <strong className="text-slate-800">{totalItems}</strong>
+            Showing <strong className="text-[#191B23]">{startIdx}</strong>–
+            <strong className="text-[#191B23]">{endIdx}</strong> of{' '}
+            <strong className="text-[#191B23]">{totalItems}</strong>
           </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={safePage <= 1}
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              className="inline-flex h-7 items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45"
+              className="inline-flex h-9 items-center gap-1 rounded-[10px] border border-[#C3C6D7]/70 bg-white/85 px-3.5 text-xs font-medium text-[#191B23] hover:bg-[#F3F3FE] disabled:opacity-45"
             >
               <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
               Prev
             </button>
-            <span className="px-1.5 tabular-nums text-slate-700">
+            <span className="px-1.5 font-mono tabular-nums text-[#191B23]">
               Page {safePage} of {totalPages}
             </span>
             <button
               type="button"
               disabled={safePage >= totalPages}
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              className="inline-flex h-7 items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45"
+              className="inline-flex h-9 items-center gap-1 rounded-[10px] border border-[#C3C6D7]/70 bg-white/85 px-3.5 text-xs font-medium text-[#191B23] hover:bg-[#F3F3FE] disabled:opacity-45"
             >
               Next
               <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />

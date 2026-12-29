@@ -13,7 +13,7 @@ export default function Sidebar({
     <>
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-30 bg-slate-900/45 lg:hidden"
+          className="fixed inset-0 z-30 bg-[#191B23]/25 backdrop-blur-sm lg:hidden"
           onClick={onCloseMobile}
           aria-hidden="true"
         />
@@ -21,33 +21,33 @@ export default function Sidebar({
 
       <aside
         aria-label="Primary navigation"
-        className={`fixed inset-y-0 left-0 z-40 flex flex-col bg-[#172B4D] text-slate-200 transition-all duration-150 lg:static lg:translate-x-0 ${
-          collapsed ? 'w-16' : 'w-60'
-        } ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+        className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-[#C3C6D7]/60 bg-white/75 text-[#191B23] backdrop-blur-xl transition-all duration-150 lg:static lg:translate-x-0 ${
+          collapsed ? 'w-[74px]' : 'w-64'
+        } ${mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full lg:translate-x-0'}`}
       >
         {/* Brand Header */}
         <div
-          className={`flex h-14 shrink-0 items-center border-b border-white/10 ${
+          className={`flex h-16 shrink-0 items-center border-b border-[#C3C6D7]/50 ${
             collapsed ? 'justify-center px-2' : 'justify-between px-4'
           }`}
         >
           <NavLink
             to="/dashboard"
             onClick={onCloseMobile}
-            className="flex min-w-0 items-center gap-2.5 focus:outline-none"
+            className="flex min-w-0 items-center gap-3 focus:outline-none"
             title="Deploy Studio"
           >
             <img
               src={logoMark}
               alt="Deploy Studio logo"
-              className="h-7 w-7 shrink-0"
+              className="h-8 w-8 shrink-0 rounded-[8px] shadow-md shadow-[#2563EB]/30"
             />
             {!collapsed && (
               <div className="min-w-0 leading-tight">
-                <div className="truncate text-sm font-semibold tracking-tight text-white">
+                <div className="font-headline truncate text-[16px] font-bold tracking-tight text-[#191B23]">
                   Deploy Studio
                 </div>
-                <div className="truncate text-[11px] text-slate-400">
+                <div className="font-mono truncate text-[11px] text-[#434655]">
                   Salesforce DevOps
                 </div>
               </div>
@@ -58,27 +58,27 @@ export default function Sidebar({
             type="button"
             onClick={onCloseMobile}
             aria-label="Close navigation menu"
-            className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white lg:hidden"
+            className="rounded-[10px] p-1.5 text-[#434655] hover:bg-[#F3F3FE] hover:text-[#191B23] lg:hidden"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Navigation Groups */}
-        <nav className="flex-1 overflow-y-auto px-2 py-3">
+        <nav className="flex-1 overflow-y-auto px-3 py-4">
           {SIDEBAR_GROUPS.map((group, groupIdx) => (
-            <div key={group.id} className={groupIdx > 0 ? 'mt-4' : ''}>
+            <div key={group.id} className={groupIdx > 0 ? 'mt-5' : ''}>
               {!collapsed ? (
-                <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                <div className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-[#434655]/85">
                   {group.label}
                 </div>
               ) : (
                 groupIdx > 0 && (
-                  <div className="mx-2 my-2 border-t border-white/10" />
+                  <div className="mx-2 my-2.5 border-t border-[#C3C6D7]/50" />
                 )
               )}
 
-              <ul className="space-y-0.5">
+              <ul className="space-y-1">
                 {group.items.map((item) => {
                   const Icon = item.icon;
                   return (
@@ -88,12 +88,12 @@ export default function Sidebar({
                         onClick={onCloseMobile}
                         title={collapsed ? item.label : undefined}
                         className={({ isActive }) =>
-                          `group flex items-center gap-2.5 rounded px-2.5 py-2 text-[13px] font-medium transition-colors ${
+                          `group flex items-center gap-3 rounded-[12px] px-3 py-2.5 text-[13px] transition-all duration-150 ${
                             collapsed ? 'justify-center px-0' : ''
                           } ${
                             isActive
-                              ? 'bg-[#2563EB] text-white'
-                              : 'text-slate-300 hover:bg-[#1E3A63] hover:text-white'
+                              ? 'bg-[#004AC6] font-semibold text-white shadow-md shadow-[#2563EB]/30 ring-1 ring-[#2563EB]/40'
+                              : 'font-medium text-[#434655] hover:bg-[#F3F3FE] hover:text-[#191B23]'
                           }`
                         }
                       >
@@ -113,26 +113,29 @@ export default function Sidebar({
           ))}
         </nav>
 
-        {/* Collapse Control & Version */}
-        <div className="shrink-0 border-t border-white/10 p-2">
+        {/* Footer Status & Collapse Control */}
+        <div className="shrink-0 border-t border-[#C3C6D7]/50 p-3">
           <button
             type="button"
             onClick={onToggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className={`flex w-full items-center gap-2 rounded px-2.5 py-2 text-xs font-medium text-slate-300 transition-colors hover:bg-[#1E3A63] hover:text-white ${
+            className={`flex w-full items-center gap-2.5 rounded-[12px] border border-[#C3C6D7]/60 bg-[#F3F3FE]/85 px-3 py-2.5 text-xs font-medium text-[#191B23] transition-colors hover:border-[#004AC6]/40 hover:bg-white ${
               collapsed ? 'justify-center px-0' : 'justify-between'
             }`}
           >
             {!collapsed && (
-              <span className="text-[11px] text-slate-400">
-                Foundation v0.1
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#0F766E] shadow-xs shadow-[#0F766E]/50" />
+                <span className="truncate font-mono text-[11px] text-[#434655]">
+                  SFDC API v62.0
+                </span>
               </span>
             )}
             {collapsed ? (
-              <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+              <PanelLeftOpen className="h-4 w-4 text-[#004AC6]" aria-hidden="true" />
             ) : (
-              <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+              <PanelLeftClose className="h-4 w-4 text-[#434655]" aria-hidden="true" />
             )}
           </button>
         </div>

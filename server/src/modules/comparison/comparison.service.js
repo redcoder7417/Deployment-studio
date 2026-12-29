@@ -1,6 +1,10 @@
 import { findOrganizationByIdRaw } from '../../services/organizationStore.js';
 import { AppError } from '../../utils/AppError.js';
 import {
+  isOperationCancelledError,
+  throwIfAborted,
+} from '../../utils/operationRegistry.js';
+import {
   discoverMetadataTypes,
   listMetadataComponents,
   retrieveMetadataComponents,
@@ -30,9 +34,11 @@ export async function runOrgComparison(
   {
     discoverTypesFn = discoverMetadataTypes,
     listComponentsFn = listMetadataComponents,
+    signal = undefined,
   } = {}
 ) {
-  const { sourceOrgId, targetOrgId, metadataTypes, scope, refresh } =
+  throwIfAborted(signal);
+  const { sourceOrgId, targetOrgId, metadataTypes, objectName, scope, refresh } =
     validateComparisonRequest(body);
 
   const [sourceOrg, targetOrg] = await Promise.all([
@@ -59,11 +65,12 @@ export async function runOrgComparison(
 
   // Discover metadata type support in both orgs
   const [srcDescRes, tgtDescRes] = await Promise.allSettled([
-    discoverTypesFn(sourceOrgId, { refresh }),
-    discoverTypesFn(targetOrgId, { refresh }),
+    discoverTypesFn(sourceOrgId, { refresh, signal }),
+    discoverTypesFn(targetOrgId, { refresh, signal }),
   ]);
 
   if (srcDescRes.status === 'rejected') {
+    if (isOperationCancelledError(srcDescRes.reason)) throw srcDescRes.reason;
     throw new AppError(
       `Source organization "${sourceOrg.name}" failed metadata discovery: ${srcDescRes.reason?.message}`,
       srcDescRes.reason?.statusCode || 502,
@@ -71,6 +78,7 @@ export async function runOrgComparison(
     );
   }
   if (tgtDescRes.status === 'rejected') {
+    if (isOperationCancelledError(tgtDescRes.reason)) throw tgtDescRes.reason;
     throw new AppError(
       `Target organization "${targetOrg.name}" failed metadata discovery: ${tgtDescRes.reason?.message}`,
       tgtDescRes.reason?.statusCode || 502,
@@ -127,12 +135,24 @@ export async function runOrgComparison(
 
   // Compare each supported metadata type across source and target
   for (const typeName of supportedToCompare) {
+    throwIfAborted(signal);
+    const listOpts =
+      typeName === 'CustomField' && objectName
+        ? { refresh, objectName, signal }
+        : { refresh, signal };
+
     const [srcInvRes, tgtInvRes] = await Promise.allSettled([
-      listComponentsFn(sourceOrgId, typeName, { refresh }),
-      listComponentsFn(targetOrgId, typeName, { refresh }),
+      listComponentsFn(sourceOrgId, typeName, listOpts),
+      listComponentsFn(targetOrgId, typeName, listOpts),
     ]);
 
     if (srcInvRes.status === 'rejected' || tgtInvRes.status === 'rejected') {
+      if (srcInvRes.status === 'rejected' && isOperationCancelledError(srcInvRes.reason)) {
+        throw srcInvRes.reason;
+      }
+      if (tgtInvRes.status === 'rejected' && isOperationCancelledError(tgtInvRes.reason)) {
+        throw tgtInvRes.reason;
+      }
       const reasons = [];
       if (srcInvRes.status === 'rejected') {
         reasons.push(`${sourceOrg.name}: ${srcInvRes.reason?.message}`);

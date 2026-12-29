@@ -1,12 +1,20 @@
 import axios from 'axios';
 import env from '../../config/env.js';
 import { AppError } from '../../utils/AppError.js';
+import {
+  createCancelledError,
+  isOperationCancelledError,
+  throwIfAborted,
+} from '../../utils/operationRegistry.js';
 import { validateSalesforceUrl } from '../../utils/sfEndpoints.js';
 
-const TOOLING_TIMEOUT_MS = 20000;
-const DEFAULT_MAX_PAGES = 10;
+const TOOLING_TIMEOUT_MS = 120000;
+const DEFAULT_MAX_PAGES = 50;
 
 function translateToolingError(error, fallbackMessage) {
+  if (isOperationCancelledError(error)) {
+    return createCancelledError('Salesforce query terminated by user.');
+  }
   const status = error?.response?.status;
   const data = error?.response?.data;
   const sfMessage = Array.isArray(data)
@@ -48,7 +56,9 @@ export async function describeToolingSObject({
   sobjectType,
   apiVersion = env.sfApiVersion,
   httpClient = axios,
+  signal = undefined,
 }) {
+  throwIfAborted(signal);
   const validOrigin = validateSalesforceUrl(instanceUrl);
   const url = `${validOrigin}/services/data/v${apiVersion}/tooling/sobjects/${encodeURIComponent(
     sobjectType
@@ -61,6 +71,7 @@ export async function describeToolingSObject({
         Accept: 'application/json',
       },
       timeout: TOOLING_TIMEOUT_MS,
+      ...(signal ? { signal } : {}),
     });
 
     const fields = Array.isArray(response.data?.fields)
@@ -81,6 +92,49 @@ export async function describeToolingSObject({
 }
 
 /**
+ * Describes a standard or custom Salesforce sObject via REST API (/sobjects/{sobjectType}/describe)
+ * returning full field definitions for two-step Object -> CustomField inspection.
+ */
+export async function describeSObject({
+  instanceUrl,
+  accessToken,
+  sobjectType,
+  apiVersion = env.sfApiVersion,
+  httpClient = axios,
+  signal = undefined,
+}) {
+  throwIfAborted(signal);
+  const validOrigin = validateSalesforceUrl(instanceUrl);
+  const url = `${validOrigin}/services/data/v${apiVersion}/sobjects/${encodeURIComponent(
+    sobjectType
+  )}/describe`;
+
+  try {
+    const response = await httpClient.get(url, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+      },
+      timeout: TOOLING_TIMEOUT_MS,
+      ...(signal ? { signal } : {}),
+    });
+
+    const data = response.data || {};
+    return {
+      name: data.name || sobjectType,
+      label: data.label || data.name || sobjectType,
+      custom: Boolean(data.custom),
+      fields: Array.isArray(data.fields) ? data.fields : [],
+    };
+  } catch (error) {
+    throw translateToolingError(
+      error,
+      `Failed to describe Salesforce object "${sobjectType}".`
+    );
+  }
+}
+
+/**
  * Executes a Tooling API SOQL query with automatic nextRecordsUrl pagination.
  */
 export async function queryTooling({
@@ -90,7 +144,9 @@ export async function queryTooling({
   apiVersion = env.sfApiVersion,
   maxPages = DEFAULT_MAX_PAGES,
   httpClient = axios,
+  signal = undefined,
 }) {
+  throwIfAborted(signal);
   const validOrigin = validateSalesforceUrl(instanceUrl);
   const headers = {
     Authorization: `Bearer ${accessToken}`,
@@ -108,10 +164,12 @@ export async function queryTooling({
 
   try {
     while (nextUrl && pageCount < maxPages) {
+      throwIfAborted(signal);
       pageCount += 1;
       const response = await httpClient.get(nextUrl, {
         headers,
         timeout: TOOLING_TIMEOUT_MS,
+        ...(signal ? { signal } : {}),
       });
 
       const payload = response.data || {};

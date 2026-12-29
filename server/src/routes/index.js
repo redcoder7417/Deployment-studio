@@ -13,6 +13,7 @@ import deploymentRoutes from '../modules/deployments/deployment.routes.js';
 import trackerRoutes from '../modules/tracker/tracker.routes.js';
 import settingsRoutes from '../modules/settings/settings.routes.js';
 import aiRoutes from '../modules/ai/ai.routes.js';
+import { cancelOperation, listActiveOperations } from '../utils/operationRegistry.js';
 
 const router = Router();
 
@@ -23,6 +24,27 @@ router.get('/health', (req, res) => {
     status: 'ok',
     oauthConfigured: isOAuthConfigured(),
     timestamp: new Date().toISOString(),
+  });
+});
+
+router.get('/operations', (_req, res) => {
+  res.json({
+    success: true,
+    data: listActiveOperations(),
+  });
+});
+
+router.post('/operations/:operationId/cancel', (req, res) => {
+  const cancelled = cancelOperation(
+    req.params.operationId,
+    req.body?.reason || 'Process terminated by user.'
+  );
+  res.json({
+    success: true,
+    data: {
+      operationId: req.params.operationId,
+      cancelled,
+    },
   });
 });
 

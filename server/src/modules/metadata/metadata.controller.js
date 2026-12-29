@@ -5,6 +5,7 @@ import {
   getMetadataRetrievalStatus,
   getOrganizationSyncHistory,
   listMetadataComponents,
+  listObjectCustomFields,
   retrieveMetadataComponents,
 } from './metadata.service.js';
 import { checkCrossOrgAvailability } from './metadataAvailability.service.js';
@@ -19,7 +20,10 @@ export function getMetadataCatalogHandler(_req, res) {
 export async function getMetadataTypesHandler(req, res, next) {
   try {
     const refresh = req.query.refresh === 'true';
-    const result = await discoverMetadataTypes(req.params.orgId, { refresh });
+    const result = await discoverMetadataTypes(req.params.orgId, {
+      refresh,
+      signal: req.operationSignal,
+    });
     res.json({
       success: true,
       data: result.types,
@@ -34,16 +38,45 @@ export async function getMetadataTypesHandler(req, res, next) {
   }
 }
 
+export async function getObjectFieldsHandler(req, res, next) {
+  try {
+    const refresh = req.query.refresh === 'true';
+    const includeDeleted = req.query.includeDeleted === 'true';
+    const result = await listObjectCustomFields(
+      req.params.orgId,
+      req.params.objectName,
+      {
+        refresh,
+        includeDeleted,
+        signal: req.operationSignal,
+      }
+    );
+    res.json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function getMetadataComponentsHandler(req, res, next) {
   try {
     const refresh = req.query.refresh === 'true';
     const refreshMode =
       req.query.refreshMode === 'incremental' ? 'incremental' : 'full';
     const includeDeleted = req.query.includeDeleted === 'true';
+    const objectName = req.query.objectName || null;
     const result = await listMetadataComponents(
       req.params.orgId,
       req.query.type,
-      { refresh, refreshMode, includeDeleted }
+      {
+        refresh,
+        refreshMode,
+        includeDeleted,
+        objectName,
+        signal: req.operationSignal,
+      }
     );
     res.json({
       success: true,
@@ -88,7 +121,10 @@ export async function retrieveMetadataHandler(req, res, next) {
     const result = await retrieveMetadataComponents(
       req.params.orgId,
       req.body,
-      { asyncMode }
+      {
+        asyncMode,
+        signal: asyncMode ? undefined : req.operationSignal,
+      }
     );
 
     if (result.async) {

@@ -143,9 +143,9 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={() => navigate('/organizations')}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded bg-[#2563EB] px-3.5 text-xs font-medium text-white hover:bg-[#1D4ED8]"
+            className="stitch-btn-primary text-xs"
           >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <Plus className="h-4 w-4" aria-hidden="true" />
             Connect Organization
           </button>
         }
@@ -192,26 +192,90 @@ export default function DashboardPage() {
         />
       </div>
 
+      {/* Oversized Tactile Glowing Quick Action Cards (Stitch Dashboard) */}
+      <section aria-label="Quick Actions" className="mb-6 flex flex-col gap-3">
+        <div className="flex items-center justify-between">
+          <h2 className="font-headline text-[16px] font-semibold text-[#191B23]">
+            Quick Actions
+          </h2>
+          <span className="text-xs text-[#434655]">
+            Launch high-frequency DevOps workflows
+          </span>
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {quickActions.map((action, idx) => {
+            const Icon = action.icon;
+            const isHero = idx === 0;
+            return (
+              <button
+                key={action.label}
+                type="button"
+                onClick={action.onClick}
+                className={`group flex h-full flex-col justify-between gap-4 rounded-[16px] p-5 text-left transition-all duration-150 active:scale-[0.98] ${
+                  isHero
+                    ? 'bg-[#004AC6] text-white shadow-xl shadow-[#2563EB]/30 ring-1 ring-[#2563EB]/50 hover:bg-[#2563EB]'
+                    : 'border border-[#004AC6]/25 bg-white/90 text-[#191B23] shadow-lg shadow-[#2563EB]/10 backdrop-blur-xl hover:border-[#2563EB] hover:shadow-xl hover:shadow-[#2563EB]/20'
+                }`}
+              >
+                <div className="flex w-full items-center justify-between">
+                  <span
+                    className={`flex h-11 w-11 items-center justify-center rounded-[12px] ${
+                      isHero
+                        ? 'bg-white/20 text-white'
+                        : 'bg-[#DBE1FF] text-[#182D63]'
+                    }`}
+                  >
+                    <Icon className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <ArrowRight
+                    className={`h-4 w-4 transition-transform group-hover:translate-x-0.5 ${
+                      isHero ? 'text-white' : 'text-[#004AC6]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                </div>
+                <div>
+                  <div
+                    className={`font-headline text-[15px] font-semibold ${
+                      isHero ? 'text-white' : 'text-[#191B23]'
+                    }`}
+                  >
+                    {action.label}
+                  </div>
+                  <div
+                    className={`mt-1 text-xs ${
+                      isHero ? 'text-[#EEEFFF]/90' : 'text-[#434655]'
+                    }`}
+                  >
+                    {action.description}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Main Content Split */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* Recent Activity Table */}
         <section className="lg:col-span-2" aria-labelledby="recent-activity-heading">
-          <div className="mb-2.5 flex items-center justify-between">
+          <div className="mb-3 flex items-center justify-between">
             <div>
               <h2
                 id="recent-activity-heading"
-                className="text-sm font-semibold text-slate-900"
+                className="font-headline text-[16px] font-semibold text-[#191B23]"
               >
                 Recent Activity
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-[#434655]">
                 Latest deployment and validation jobs across environments
               </p>
             </div>
             <button
               type="button"
               onClick={() => navigate('/deployment-tracker')}
-              className="text-xs font-medium text-[#2563EB] hover:underline"
+              className="text-xs font-semibold text-[#004AC6] hover:underline"
             >
               View Deployment Tracker
             </button>
@@ -227,71 +291,38 @@ export default function DashboardPage() {
           />
         </section>
 
-        {/* Quick Actions & Connected Environments */}
-        <aside className="space-y-5">
-          <div className="rounded border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Quick Actions
+        {/* Connected Environments */}
+        <aside className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-headline text-[16px] font-semibold text-[#191B23]">
+              Environment Status
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Common DevOps navigation workflows
-            </p>
-            <div className="mt-3 space-y-2">
-              {quickActions.map((action) => {
-                const Icon = action.icon;
-                return (
-                  <button
-                    key={action.label}
-                    type="button"
-                    onClick={action.onClick}
-                    className="flex w-full items-start gap-3 rounded border border-[#E2E8F0] bg-slate-50/50 p-2.5 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/40"
-                  >
-                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-white text-[#2563EB] ring-1 ring-[#E2E8F0]">
-                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-slate-800">
-                        {action.label}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-500">
-                        {action.description}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/organizations')}
+              className="text-xs font-semibold text-[#004AC6] hover:underline"
+            >
+              Manage
+            </button>
           </div>
 
-          <div className="rounded border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900">
-                Environment Status
-              </h2>
-              <button
-                type="button"
-                onClick={() => navigate('/organizations')}
-                className="text-xs font-medium text-[#2563EB] hover:underline"
-              >
-                Manage
-              </button>
-            </div>
+          <div className="stitch-glass-card p-5">
             {organizations.length === 0 ? (
-              <p className="mt-3 text-xs text-slate-500">
+              <p className="text-xs text-[#434655]">
                 No Salesforce organizations connected yet. Click Manage to connect an environment.
               </p>
             ) : (
-              <ul className="mt-3 divide-y divide-[#E2E8F0]">
+              <ul className="divide-y divide-[#C3C6D7]/45">
                 {organizations.map((org) => (
                   <li
                     key={org.id}
-                    className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                    className="flex items-center justify-between gap-2 py-3 first:pt-0 last:pb-0"
                   >
                     <div className="min-w-0">
-                      <div className="truncate text-xs font-medium text-slate-800">
+                      <div className="font-headline truncate text-[13px] font-semibold text-[#191B23]">
                         {org.name}
                       </div>
-                      <div className="text-[11px] text-slate-500">
+                      <div className="font-mono text-[11px] text-[#434655]">
                         {org.alias} • {org.environmentType}
                       </div>
                     </div>

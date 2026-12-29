@@ -142,27 +142,27 @@ export default function DeploymentTrackerPage() {
             <button
               type="button"
               onClick={() => refreshDeployments?.()}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="stitch-btn-secondary text-xs"
             >
-              <RefreshCw className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <RefreshCw className="h-4 w-4 text-[#004AC6]" aria-hidden="true" />
               Refresh
             </button>
             <button
               type="button"
               onClick={() => handleExport('csv')}
               disabled={isExporting}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              className="stitch-btn-secondary text-xs"
             >
-              <Download className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <Download className="h-4 w-4 text-[#004AC6]" aria-hidden="true" />
               Export CSV
             </button>
             <button
               type="button"
               onClick={() => handleExport('xlsx')}
               disabled={isExporting}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded bg-[#2563EB] px-3.5 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+              className="stitch-btn-primary text-xs"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+              <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
               {isExporting ? 'Generating...' : 'Export Excel (.xlsx)'}
             </button>
           </div>
@@ -180,7 +180,7 @@ export default function DeploymentTrackerPage() {
       )}
 
       {/* Filter Bar */}
-      <div className="mb-4 flex flex-col gap-3 rounded border border-[#E2E8F0] bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="stitch-glass-panel mb-5 flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-1 flex-col gap-2.5 sm:flex-row sm:items-center">
           <SearchInput
             value={searchQuery}

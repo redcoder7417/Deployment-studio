@@ -5,6 +5,11 @@ import {
   getDecryptedAiApiKey,
   getWorkspaceSettingsRaw,
 } from '../settings/settings.store.js';
+import {
+  createCancelledError,
+  isOperationCancelledError,
+  throwIfAborted,
+} from '../../utils/operationRegistry.js';
 
 const MODEL_PRICE_PER_1K = {
   'gpt-4o-mini': { input: 0.00015, output: 0.0006 },
@@ -143,7 +148,9 @@ export async function detectAiModels({
   aiProvider = '',
   aiBaseUrl = '',
   httpClient = axios,
+  signal = undefined,
 } = {}) {
+  throwIfAborted(signal);
   const rawKey = String(apiKey || '').trim() || (await getDecryptedAiApiKey());
   if (!rawKey) {
     const err = new Error('Enter an API key (or save one in Settings) to detect models.');
@@ -170,7 +177,8 @@ export async function detectAiModels({
       'https://generativelanguage.googleapis.com/v1beta/models',
       {
         headers: { 'x-goog-api-key': rawKey },
-        timeout: 15000,
+        timeout: 45000,
+        ...(signal ? { signal } : {}),
       }
     );
 
@@ -211,7 +219,8 @@ export async function detectAiModels({
               'x-goog-api-key': rawKey,
               'Content-Type': 'application/json',
             },
-            timeout: 10000,
+            timeout: 30000,
+            ...(signal ? { signal } : {}),
           }
         );
         recommendedModel = candidate;
@@ -241,7 +250,8 @@ export async function detectAiModels({
     );
     const listResp = await httpClient.get(`${base}/models`, {
       headers: { Authorization: `Bearer ${rawKey}` },
-      timeout: 15000,
+      timeout: 45000,
+      ...(signal ? { signal } : {}),
     });
     const allIds = (listResp.data?.data || [])
       .map((m) => String(m.id || '').trim())
@@ -266,7 +276,8 @@ export async function detectAiModels({
         'x-api-key': rawKey,
         'anthropic-version': '2023-06-01',
       },
-      timeout: 15000,
+      timeout: 45000,
+      ...(signal ? { signal } : {}),
     });
     const models = (listResp.data?.data || [])
       .map((m) => String(m.id || '').trim())
@@ -299,7 +310,9 @@ export async function invokeConfiguredLlm({
   userPrompt,
   feature = 'assistant',
   httpClient = axios,
+  signal = undefined,
 }) {
+  throwIfAborted(signal);
   const settings = await getWorkspaceSettingsRaw();
   const provider = settings.aiProvider || 'offline';
   const model = settings.aiModel || 'gpt-4o-mini';
@@ -345,7 +358,8 @@ export async function invokeConfiguredLlm({
             Authorization: `Bearer ${apiKey}`,
             'Content-Type': 'application/json',
           },
-          timeout: 30000,
+          timeout: 120000,
+          ...(signal ? { signal } : {}),
         }
       );
 
@@ -379,7 +393,8 @@ export async function invokeConfiguredLlm({
             'anthropic-version': '2023-06-01',
             'Content-Type': 'application/json',
           },
-          timeout: 30000,
+          timeout: 120000,
+          ...(signal ? { signal } : {}),
         }
       );
 
@@ -416,7 +431,8 @@ export async function invokeConfiguredLlm({
             'x-goog-api-key': apiKey,
             'Content-Type': 'application/json',
           },
-          timeout: 30000,
+          timeout: 120000,
+          ...(signal ? { signal } : {}),
         }
       );
 
@@ -455,6 +471,9 @@ export async function invokeConfiguredLlm({
       usage: null,
     };
   } catch (err) {
+    if (isOperationCancelledError(err)) {
+      throw createCancelledError('AI request terminated by user.');
+    }
     logAiUsage({
       provider,
       model,

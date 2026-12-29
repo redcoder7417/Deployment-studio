@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
 import AiAgentSidebar from './AiAgentSidebar';
+import OperationProgressModal from '../common/OperationProgressModal';
 import { useAppContext } from '../../context/AppContext';
 
 export default function AppLayout() {
@@ -24,7 +25,7 @@ export default function AppLayout() {
   }, [pathname]);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#F5F6F8] text-slate-800">
+    <div className="flex h-screen overflow-hidden bg-gradient-to-br from-[#F4F7FB] via-[#F3F3FE] to-[#DBE1FF]/45 text-[#191B23]">
       <Sidebar
         collapsed={sidebarCollapsed}
         onToggleCollapse={toggleSidebar}
@@ -37,7 +38,7 @@ export default function AppLayout() {
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-[1440px] px-4 py-5 sm:px-6">
+            <div className="mx-auto w-full max-w-[1440px] px-5 py-6 sm:px-6">
               <Outlet />
             </div>
           </main>
@@ -45,6 +46,8 @@ export default function AppLayout() {
           <AiAgentSidebar />
         </div>
       </div>
+
+      <OperationProgressModal />
     </div>
   );
 }

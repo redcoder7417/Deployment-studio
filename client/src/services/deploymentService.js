@@ -1,11 +1,13 @@
 import api from './api';
 
-const DEPLOY_TIMEOUT = 90000;
+const DEPLOY_TIMEOUT = 300000;
 
 const deploymentService = {
-  async startJob(payload) {
+  async startJob(payload, options = {}) {
     const response = await api.post('/deployments', payload, {
       timeout: DEPLOY_TIMEOUT,
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.operationId ? { operationId: options.operationId } : {}),
     });
     return response.data;
   },

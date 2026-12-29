@@ -7,11 +7,11 @@ export default function StatCard({
   onClick,
 }) {
   const toneClasses = {
-    neutral: 'bg-slate-100 text-slate-600',
-    primary: 'bg-blue-50 text-[#2563EB]',
-    success: 'bg-emerald-50 text-emerald-700',
-    danger: 'bg-red-50 text-red-700',
-    warning: 'bg-amber-50 text-amber-700',
+    neutral: 'bg-[#EDEDF9] text-[#434655]',
+    primary: 'bg-[#DBE1FF] text-[#182D63]',
+    success: 'bg-[#CCFBF1] text-[#115E59]',
+    danger: 'bg-[#FFDAD6] text-[#93000A]',
+    warning: 'bg-[#FEF3C7] text-[#78350F]',
   };
 
   const Component = onClick ? 'button' : 'div';
@@ -20,32 +20,34 @@ export default function StatCard({
     <Component
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`flex w-full items-start justify-between rounded border border-[#E2E8F0] bg-white p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${
+      className={`flex h-full w-full flex-col justify-between gap-2 rounded-[16px] border border-[#C3C6D7]/55 bg-white/85 p-5 text-left shadow-[0_8px_24px_rgba(0,74,198,0.06)] backdrop-blur-xl transition-all duration-150 ${
         onClick
-          ? 'cursor-pointer transition-colors hover:border-slate-300 hover:bg-slate-50/60'
+          ? 'cursor-pointer hover:border-[#2563EB]/50 hover:bg-white hover:shadow-[0_12px_28px_rgba(37,99,235,0.14)] active:scale-[0.98]'
           : ''
       }`}
     >
-      <div className="min-w-0">
-        <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[12px] font-semibold uppercase tracking-wider text-[#434655]">
           {label}
         </p>
-        <p className="mt-1.5 text-2xl font-semibold tabular-nums text-slate-900">
+        {Icon && (
+          <div
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] ${
+              toneClasses[tone] || toneClasses.neutral
+            }`}
+          >
+            <Icon className="h-4.5 w-4.5" aria-hidden="true" />
+          </div>
+        )}
+      </div>
+      <div>
+        <p className="font-headline text-[32px] leading-tight font-bold tabular-nums text-[#191B23]">
           {value}
         </p>
         {sublabel && (
-          <p className="mt-1 text-xs text-slate-500">{sublabel}</p>
+          <p className="mt-1 text-xs text-[#434655]">{sublabel}</p>
         )}
       </div>
-      {Icon && (
-        <div
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded ${
-            toneClasses[tone] || toneClasses.neutral
-          }`}
-        >
-          <Icon className="h-4.5 w-4.5" aria-hidden="true" />
-        </div>
-      )}
     </Component>
   );
 }

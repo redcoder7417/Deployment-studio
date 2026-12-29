@@ -481,26 +481,26 @@ export default function PackageBuilderPage() {
             <button
               type="button"
               onClick={() => setSavedModalOpen(true)}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="stitch-btn-secondary"
             >
-              <FolderOpen className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <FolderOpen className="h-4 w-4 text-[#434655]" aria-hidden="true" />
               Saved Packages
             </button>
             <button
               type="button"
               onClick={() => setImportModalOpen(true)}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="stitch-btn-secondary"
             >
-              <Upload className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <Upload className="h-4 w-4 text-[#434655]" aria-hidden="true" />
               Import XML
             </button>
             {packageDraft.packageId && (
               <button
                 type="button"
                 onClick={() => setVersionsModalOpen(true)}
-                className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                className="stitch-btn-secondary"
               >
-                <History className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <History className="h-4 w-4 text-[#434655]" aria-hidden="true" />
                 Versions (v{packageDraft.currentVersion})
               </button>
             )}
@@ -509,26 +509,26 @@ export default function PackageBuilderPage() {
                 <button
                   type="button"
                   onClick={() => navigate('/dependency-analysis')}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="stitch-btn-secondary"
                 >
-                  <Network className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+                  <Network className="h-4 w-4 text-[#004AC6]" aria-hidden="true" />
                   Analyze Dependencies
                 </button>
                 <button
                   type="button"
                   onClick={handleValidateStructure}
                   disabled={isValidating}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  className="stitch-btn-secondary"
                 >
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                  <ShieldCheck className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
                   {isValidating ? 'Validating...' : 'Validate'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setSaveModalOpen(true)}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded bg-[#172B4D] px-3 text-xs font-medium text-white hover:bg-[#1E3A63]"
+                  className="stitch-btn-secondary border-[#2563EB]/35 bg-[#DBE1FF]/35 text-[#004AC6]"
                 >
-                  <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Save className="h-4 w-4" aria-hidden="true" />
                   {packageDraft.packageId
                     ? `Save v${(packageDraft.currentVersion || 1) + 1}`
                     : 'Save Package'}
@@ -539,9 +539,9 @@ export default function PackageBuilderPage() {
               type="button"
               onClick={handleDownloadXml}
               disabled={!manifestData?.packageXml}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded bg-[#2563EB] px-3.5 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50"
+              className="stitch-btn-primary"
             >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <Download className="h-4 w-4" aria-hidden="true" />
               Download package.xml
             </button>
           </div>
@@ -579,7 +579,7 @@ export default function PackageBuilderPage() {
       )}
 
       {/* Org Associations & Active Draft Bar */}
-      <div className="mb-4 grid grid-cols-1 gap-3 rounded border border-[#E2E8F0] bg-white p-3.5 md:grid-cols-12 md:items-end">
+      <div className="stitch-glass-panel mb-5 grid grid-cols-1 gap-3 p-5 md:grid-cols-12 md:items-end">
         <div className="md:col-span-4">
           <FilterDropdown
             id="pkg-assoc-source"
@@ -617,7 +617,7 @@ export default function PackageBuilderPage() {
             <button
               type="button"
               onClick={resetPackageDraft}
-              className="h-8.5 rounded border border-[#E2E8F0] bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="stitch-btn-secondary"
             >
               New Draft
             </button>
@@ -626,9 +626,9 @@ export default function PackageBuilderPage() {
             <button
               type="button"
               onClick={clearPackageDraft}
-              className="inline-flex h-8.5 items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="stitch-btn-secondary"
             >
-              <Trash2 className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <Trash2 className="h-3.5 w-3.5 text-[#434655]" aria-hidden="true" />
               Clear
             </button>
           )}
@@ -636,18 +636,18 @@ export default function PackageBuilderPage() {
       </div>
 
       {/* Component Sourcing Panel */}
-      <div className="mb-5 rounded border border-[#E2E8F0] bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-slate-50 px-4 py-2.5">
-          <div className="flex items-center gap-1.5" role="tablist" aria-label="Component source">
+      <div className="stitch-glass-card mb-5 overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C3C6D7]/50 bg-[#F3F3FE]/80 px-4 py-3">
+          <div className="flex items-center gap-2" role="tablist" aria-label="Component source">
             <button
               type="button"
               role="tab"
               aria-selected={sourceTab === 'org'}
               onClick={() => setSourceTab('org')}
-              className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium ${
+              className={`inline-flex items-center gap-1.5 rounded-[10px] px-3.5 py-2 text-xs font-semibold transition-all ${
                 sourceTab === 'org'
-                  ? 'bg-[#2563EB] text-white'
-                  : 'border border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50'
+                  ? 'bg-[#004AC6] text-white shadow-md shadow-[#2563EB]/25'
+                  : 'border border-[#C3C6D7]/70 bg-white/85 text-[#434655] hover:bg-white'
               }`}
             >
               <Layers className="h-3.5 w-3.5" aria-hidden="true" />
@@ -658,10 +658,10 @@ export default function PackageBuilderPage() {
               role="tab"
               aria-selected={sourceTab === 'comparison'}
               onClick={() => setSourceTab('comparison')}
-              className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium ${
+              className={`inline-flex items-center gap-1.5 rounded-[10px] px-3.5 py-2 text-xs font-semibold transition-all ${
                 sourceTab === 'comparison'
-                  ? 'bg-[#2563EB] text-white'
-                  : 'border border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50'
+                  ? 'bg-[#004AC6] text-white shadow-md shadow-[#2563EB]/25'
+                  : 'border border-[#C3C6D7]/70 bg-white/85 text-[#434655] hover:bg-white'
               }`}
             >
               <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
@@ -672,10 +672,10 @@ export default function PackageBuilderPage() {
               role="tab"
               aria-selected={sourceTab === 'manual'}
               onClick={() => setSourceTab('manual')}
-              className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium ${
+              className={`inline-flex items-center gap-1.5 rounded-[10px] px-3.5 py-2 text-xs font-semibold transition-all ${
                 sourceTab === 'manual'
-                  ? 'bg-[#2563EB] text-white'
-                  : 'border border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50'
+                  ? 'bg-[#004AC6] text-white shadow-md shadow-[#2563EB]/25'
+                  : 'border border-[#C3C6D7]/70 bg-white/85 text-[#434655] hover:bg-white'
               }`}
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -737,7 +737,7 @@ export default function PackageBuilderPage() {
                     type="button"
                     onClick={handleLoadOrgComponents}
                     disabled={!pickerOrgId || orgLoading}
-                    className="inline-flex h-8.5 w-full items-center justify-center rounded bg-[#172B4D] px-3 text-xs font-medium text-white hover:bg-[#1E3A63] disabled:opacity-50"
+                    className="stitch-btn-primary w-full"
                   >
                     {orgLoading ? 'Loading...' : 'Load Components'}
                   </button>
@@ -888,7 +888,7 @@ export default function PackageBuilderPage() {
                   type="button"
                   onClick={handleImportFromComparison}
                   disabled={!selectedComparisonId || comparisonLoading}
-                  className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded bg-[#2563EB] px-3 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                  className="stitch-btn-primary w-full"
                 >
                   {comparisonLoading ? 'Importing...' : 'Import from Comparison'}
                 </button>
@@ -926,9 +926,9 @@ export default function PackageBuilderPage() {
               <div className="md:col-span-2">
                 <button
                   type="submit"
-                  className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded bg-[#2563EB] px-3 text-xs font-medium text-white hover:bg-[#1D4ED8]"
+                  className="stitch-btn-primary w-full"
                 >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Plus className="h-4 w-4" aria-hidden="true" />
                   Add Components
                 </button>
               </div>
@@ -947,8 +947,8 @@ export default function PackageBuilderPage() {
       ) : (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           {/* Package Contents */}
-          <section className="flex flex-col rounded border border-[#E2E8F0] bg-white">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-slate-50 px-4 py-2.5">
+          <section className="stitch-glass-card flex flex-col overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C3C6D7]/50 bg-[#F3F3FE]/80 px-4 py-3">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
                   Package Contents ({packageDraft.components.length})
@@ -1004,8 +1004,8 @@ export default function PackageBuilderPage() {
           </section>
 
           {/* package.xml Manifest Preview */}
-          <section className="flex flex-col overflow-hidden rounded border border-[#E2E8F0] bg-white">
-            <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] bg-slate-50 px-4 py-2.5">
+          <section className="stitch-glass-card flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between gap-2 border-b border-[#C3C6D7]/50 bg-[#F3F3FE]/80 px-4 py-3">
               <div className="flex items-center gap-2">
                 <FileCode2 className="h-4 w-4 text-slate-500" aria-hidden="true" />
                 <span className="font-mono text-xs font-semibold text-slate-800">

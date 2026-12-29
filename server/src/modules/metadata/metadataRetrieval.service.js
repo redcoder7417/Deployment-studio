@@ -131,11 +131,21 @@ export function startMetadataRetrievalJob({
   retrieveClient = retrieveAndExtract,
   pollIntervalMs,
   maxPolls,
+  signal = undefined,
 }) {
   pruneOldJobs();
 
   const jobId = `ret-${crypto.randomUUID()}`;
   const abortController = new AbortController();
+  let onExternalAbort = null;
+  if (signal) {
+    if (signal.aborted) {
+      abortController.abort(signal.reason);
+    } else {
+      onExternalAbort = () => abortController.abort(signal.reason);
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
 
   const job = {
     jobId,
@@ -239,6 +249,10 @@ export function startMetadataRetrievalJob({
       job.status = error.code === 'RETRIEVE_CANCELLED' ? 'Cancelled' : 'Failed';
       job.currentStep = job.status;
       throw error;
+    } finally {
+      if (signal && onExternalAbort) {
+        signal.removeEventListener('abort', onExternalAbort);
+      }
     }
   })();
 

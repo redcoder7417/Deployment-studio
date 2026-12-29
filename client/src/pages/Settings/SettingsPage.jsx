@@ -204,8 +204,8 @@ export default function SettingsPage() {
           )}
 
           {/* Salesforce Defaults */}
-          <div className="rounded border border-[#E2E8F0] bg-white p-4">
-            <h2 className="mb-3 text-sm font-semibold text-slate-900">
+          <div className="stitch-glass-card p-5">
+            <h2 className="font-headline mb-3 text-[15px] font-semibold text-[#191B23]">
               Salesforce Deployment Defaults
             </h2>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -223,7 +223,7 @@ export default function SettingsPage() {
                   onChange={(e) =>
                     setForm((p) => ({ ...p, defaultApiVersion: e.target.value }))
                   }
-                  className="h-8.5 w-full rounded border border-[#E2E8F0] px-3 text-xs text-slate-800"
+                  className="h-10 w-full rounded-[12px] border border-[#C3C6D7]/70 bg-[#F3F3FE]/85 px-3.5 text-xs text-[#191B23] focus:border-[#004AC6] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -272,8 +272,8 @@ export default function SettingsPage() {
           </div>
 
           {/* LLM Provider Configuration */}
-          <div className="rounded border border-[#E2E8F0] bg-white p-4">
-            <h2 className="mb-1 text-sm font-semibold text-slate-900">
+          <div className="stitch-glass-card border-[#004AC6]/25 p-5">
+            <h2 className="font-headline mb-1 text-[15px] font-semibold text-[#191B23]">
               AI & LLM Provider Integration (DS-019)
             </h2>
             <p className="mb-3 text-xs text-slate-500">
@@ -321,7 +321,7 @@ export default function SettingsPage() {
                       onChange={(e) =>
                         setForm((p) => ({ ...p, aiModel: e.target.value }))
                       }
-                      className="h-8.5 w-full rounded border border-[#E2E8F0] bg-white px-2.5 text-xs text-slate-800"
+                      className="h-10 w-full rounded-[12px] border border-[#C3C6D7]/70 bg-[#F3F3FE]/85 px-3 text-xs text-[#191B23]"
                     >
                       {!detectedModels.includes(form.aiModel) && form.aiModel && (
                         <option value={form.aiModel}>{form.aiModel}</option>
@@ -342,7 +342,7 @@ export default function SettingsPage() {
                       setForm((p) => ({ ...p, aiModel: e.target.value }))
                     }
                     placeholder="gpt-4o-mini / claude-3-5-sonnet-latest / gemini-3.5-flash-lite"
-                    className="h-8.5 w-full rounded border border-[#E2E8F0] px-3 text-xs text-slate-800"
+                    className="h-10 w-full rounded-[12px] border border-[#C3C6D7]/70 bg-[#F3F3FE]/85 px-3.5 text-xs text-[#191B23] focus:border-[#004AC6] focus:bg-white focus:outline-none"
                   />
                 )}
               </div>
@@ -363,7 +363,7 @@ export default function SettingsPage() {
                       setForm((p) => ({ ...p, aiBaseUrl: e.target.value }))
                     }
                     placeholder="https://your-llm-gateway.example.com/v1"
-                    className="h-8.5 w-full rounded border border-[#E2E8F0] px-3 text-xs text-slate-800"
+                    className="h-10 w-full rounded-[12px] border border-[#C3C6D7]/70 bg-[#F3F3FE]/85 px-3.5 text-xs text-[#191B23] focus:border-[#004AC6] focus:bg-white focus:outline-none"
                   />
                 </div>
               )}
@@ -387,13 +387,13 @@ export default function SettingsPage() {
                     placeholder={
                       form.hasAiApiKey ? '••••••••••••••••••••' : 'Paste API key (auto-detects provider & model)'
                     }
-                    className="h-8.5 min-w-[220px] flex-1 rounded border border-[#E2E8F0] px-3 text-xs text-slate-800"
+                    className="h-10 min-w-[220px] flex-1 rounded-[12px] border border-[#C3C6D7]/70 bg-[#F3F3FE]/85 px-3.5 text-xs text-[#191B23]"
                   />
                   <button
                     type="button"
                     onClick={() => handleDetectModels()}
                     disabled={detecting || saving || (!form.aiApiKey.trim() && !form.hasAiApiKey)}
-                    className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-slate-50 px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="stitch-btn-secondary min-h-[40px] text-xs"
                   >
                     {detecting ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2563EB]" aria-hidden="true" />
@@ -441,9 +441,9 @@ export default function SettingsPage() {
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex h-9 items-center gap-1.5 rounded bg-[#2563EB] px-4 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+              className="stitch-btn-primary text-xs"
             >
-              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              <Save className="h-4 w-4" aria-hidden="true" />
               {saving ? 'Saving...' : 'Save Settings'}
             </button>
           </div>

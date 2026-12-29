@@ -18,7 +18,9 @@ import {
   PlusCircle,
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
+import { isCancelledError } from '../../services/api';
 import comparisonService from '../../services/comparisonService';
+import metadataService from '../../services/metadataService';
 import {
   FULL_METADATA_CATALOG,
 } from '../../utils/metadataCatalog';
@@ -69,7 +71,10 @@ export default function OrgComparisonPage() {
     backendConnected,
     packageDraft,
     addPackageComponents,
+    runTrackedOperation,
   } = useAppContext();
+
+  const executeTracked = runTrackedOperation || (async (_meta, task) => task({}));
 
   const connectedOrgs = useMemo(
     () =>
@@ -80,6 +85,10 @@ export default function OrgComparisonPage() {
   const [sourceOrgId, setSourceOrgId] = useState('');
   const [targetOrgId, setTargetOrgId] = useState('');
   const [selectedMetadataType, setSelectedMetadataType] = useState('');
+  const [selectedObjectName, setSelectedObjectName] = useState('');
+  const [objectOptions, setObjectOptions] = useState([]);
+  const [objectsLoading, setObjectsLoading] = useState(false);
+  const [objectSearch, setObjectSearch] = useState('');
   const [refreshLive, setRefreshLive] = useState(false);
 
   const [isComparing, setIsComparing] = useState(false);
@@ -164,8 +173,76 @@ export default function OrgComparisonPage() {
     });
   }, [comparison, statusFilter, typeFilter, searchQuery, dateScope, dateFrom, dateTo]);
 
+  const loadComparisonObjects = async ({ refresh = false } = {}) => {
+    if (!sourceOrgId || !targetOrgId || isSameOrg) return;
+    setObjectsLoading(true);
+    setErrorMessage('');
+    try {
+      await executeTracked(
+        {
+          title: 'Step 1: Fetching Objects',
+          stage: 'Retrieving Salesforce objects from source and target orgs...',
+        },
+        async () => {
+          const [srcObjRes, tgtObjRes] = await Promise.allSettled([
+            metadataService.getMetadataComponents(sourceOrgId, 'CustomObject', {
+              refresh,
+            }),
+            metadataService.getMetadataComponents(targetOrgId, 'CustomObject', {
+              refresh,
+            }),
+          ]);
+
+          if (srcObjRes.status === 'rejected' && isCancelledError(srcObjRes.reason)) {
+            throw srcObjRes.reason;
+          }
+          if (tgtObjRes.status === 'rejected' && isCancelledError(tgtObjRes.reason)) {
+            throw tgtObjRes.reason;
+          }
+
+          const combined = new Set();
+          for (const res of [srcObjRes, tgtObjRes]) {
+            if (res.status === 'fulfilled') {
+              for (const item of res.value?.data?.components || []) {
+                if (item?.fullName) combined.add(item.fullName);
+              }
+            }
+          }
+          const sorted = Array.from(combined).sort((a, b) => a.localeCompare(b));
+          setObjectOptions(sorted);
+          if (sorted.length > 0 && !sorted.includes(selectedObjectName)) {
+            setSelectedObjectName('');
+          }
+        }
+      );
+    } catch (err) {
+      if (!isCancelledError(err)) {
+        setErrorMessage(err.message || 'Failed to load Salesforce objects.');
+      }
+    } finally {
+      setObjectsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (selectedMetadataType === 'CustomField' && sourceOrgId && targetOrgId && !isSameOrg) {
+      loadComparisonObjects({ refresh: false });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMetadataType, sourceOrgId, targetOrgId]);
+
+  const filteredObjectOptions = useMemo(() => {
+    const q = objectSearch.trim().toLowerCase();
+    if (!q) return objectOptions;
+    return objectOptions.filter((name) => name.toLowerCase().includes(q));
+  }, [objectOptions, objectSearch]);
+
   const handleCompare = async () => {
     if (!sourceOrgId || !targetOrgId || isSameOrg || !selectedMetadataType) return;
+    if (selectedMetadataType === 'CustomField' && !selectedObjectName) {
+      setErrorMessage('Select an object first to compare its Custom Fields.');
+      return;
+    }
 
     setIsComparing(true);
     setErrorMessage('');
@@ -177,19 +254,40 @@ export default function OrgComparisonPage() {
     const isAllScope = selectedMetadataType === '__ALL__';
     const isCoreScope = selectedMetadataType === '__CORE__';
     try {
-      const res = await comparisonService.runComparison({
-        sourceOrgId,
-        targetOrgId,
-        metadataTypes:
-          !isAllScope && !isCoreScope ? [selectedMetadataType] : null,
-        scope: isAllScope ? 'all' : 'core',
-        refresh: refreshLive,
-      });
+      const res = await executeTracked(
+        {
+          title: 'Comparing Organizations',
+          stage:
+            selectedMetadataType === 'CustomField'
+              ? `Step 2: Comparing fields on ${selectedObjectName}...`
+              : 'Comparing metadata inventories across organizations...',
+          detail:
+            sourceOrg && targetOrg
+              ? `${sourceOrg.name} -> ${targetOrg.name}`
+              : '',
+        },
+        () =>
+          comparisonService.runComparison({
+            sourceOrgId,
+            targetOrgId,
+            metadataTypes:
+              !isAllScope && !isCoreScope ? [selectedMetadataType] : null,
+            ...(selectedMetadataType === 'CustomField' && selectedObjectName
+              ? { objectName: selectedObjectName }
+              : {}),
+            scope: isAllScope ? 'all' : 'core',
+            refresh: refreshLive,
+          })
+      );
       setComparison(res.data);
     } catch (err) {
-      setErrorMessage(
-        err.message || 'Failed to compare Salesforce organizations.'
-      );
+      if (isCancelledError(err)) {
+        setErrorMessage('Comparison terminated by user.');
+      } else {
+        setErrorMessage(
+          err.message || 'Failed to compare Salesforce organizations.'
+        );
+      }
     } finally {
       setIsComparing(false);
     }
@@ -483,30 +581,30 @@ export default function OrgComparisonPage() {
                   );
                   navigate('/package-builder');
                 }}
-                className="inline-flex h-8.5 items-center gap-1.5 rounded bg-[#2563EB] px-3 text-xs font-medium text-white hover:bg-[#1D4ED8]"
-              >
-                <PackagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                Add Changes to Package
-              </button>
-            )}
+                  className="stitch-btn-primary text-xs"
+                >
+                  <PackagePlus className="h-4 w-4" aria-hidden="true" />
+                  Add Changes to Package
+                </button>
+              )}
             {comparison?.comparisonId && (
               <>
                 <button
                   type="button"
                   onClick={() => handleExport('csv')}
                   disabled={isExporting}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  className="stitch-btn-secondary text-xs"
                 >
-                  <Download className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                  <Download className="h-4 w-4 text-[#004AC6]" aria-hidden="true" />
                   Export CSV
                 </button>
                 <button
                   type="button"
                   onClick={() => handleExport('json')}
                   disabled={isExporting}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  className="stitch-btn-secondary text-xs"
                 >
-                  <Download className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                  <Download className="h-4 w-4 text-[#004AC6]" aria-hidden="true" />
                   Export JSON
                 </button>
               </>
@@ -515,9 +613,9 @@ export default function OrgComparisonPage() {
               type="button"
               onClick={() => setHistoryOpen(true)}
               disabled={!backendConnected}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              className="stitch-btn-secondary text-xs"
             >
-              <History className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <History className="h-4 w-4 text-[#434655]" aria-hidden="true" />
               Saved Comparisons
             </button>
           </div>
@@ -550,7 +648,7 @@ export default function OrgComparisonPage() {
       ) : (
         <>
           {/* Selector Card */}
-          <div className="mb-5 rounded border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="stitch-glass-panel mb-5 p-5">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
               <div className="md:col-span-3">
                 <FilterDropdown
@@ -562,8 +660,10 @@ export default function OrgComparisonPage() {
                 />
               </div>
 
-              <div className="hidden items-center justify-center pb-2 md:col-span-1 md:flex">
-                <ArrowRight className="h-4 w-4 text-slate-400" aria-hidden="true" />
+              <div className="hidden items-center justify-center pb-1.5 md:col-span-1 md:flex">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#DBE1FF] text-[#182D63]">
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
 
               <div className="md:col-span-3">
@@ -597,18 +697,78 @@ export default function OrgComparisonPage() {
                   onClick={handleCompare}
                   disabled={
                     !selectedMetadataType ||
+                    (selectedMetadataType === 'CustomField' && !selectedObjectName) ||
                     isSameOrg ||
                     isComparing ||
                     !sourceOrgId ||
                     !targetOrgId
                   }
-                  className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded bg-[#2563EB] px-4 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="stitch-btn-primary w-full min-h-[46px] text-sm"
                 >
-                  <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
+                  <GitCompareArrows className="h-4 w-4" aria-hidden="true" />
                   {isComparing ? 'Comparing...' : 'Compare'}
                 </button>
               </div>
             </div>
+
+            {selectedMetadataType === 'CustomField' && (
+              <div className="mt-4 rounded-[16px] border border-[#004AC6]/25 bg-[#F3F3FE]/70 p-4 backdrop-blur-sm">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-semibold text-slate-800">
+                      Two-Step CustomField Comparison: Select Object
+                    </span>
+                    <p className="text-[11px] text-slate-600">
+                      Step 1 fetches org objects first; Step 2 compares fields only for your chosen object to prevent timeouts.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => loadComparisonObjects({ refresh: true })}
+                    disabled={objectsLoading || !sourceOrgId || !targetOrgId || isSameOrg}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white/90 px-3 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
+                  >
+                    {objectsLoading ? 'Loading Objects...' : 'Refresh Objects'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                  <div className="sm:col-span-5">
+                    <input
+                      type="text"
+                      aria-label="Filter objects for CustomField comparison"
+                      value={objectSearch}
+                      onChange={(e) => setObjectSearch(e.target.value)}
+                      placeholder="Filter objects (e.g. Account, Invoice__c)..."
+                      className="h-9 w-full rounded-lg border border-slate-200 bg-white/90 px-3 text-xs text-slate-800 focus:border-[#2563EB] focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-7">
+                    <select
+                      id="comparison-object-select"
+                      aria-label="Select Object for CustomField Comparison"
+                      value={selectedObjectName}
+                      onChange={(e) => setSelectedObjectName(e.target.value)}
+                      disabled={objectsLoading}
+                      className="h-9 w-full rounded-lg border border-slate-200 bg-white/90 px-3 text-xs text-slate-800 focus:border-[#2563EB] focus:outline-none"
+                    >
+                      <option value="">
+                        {objectsLoading
+                          ? 'Loading objects from orgs...'
+                          : objectOptions.length > 0
+                            ? `Select an object (${filteredObjectOptions.length} available)...`
+                            : 'Click Refresh Objects to fetch org objects'}
+                      </option>
+                      {filteredObjectOptions.map((objName) => (
+                        <option key={objName} value={objName}>
+                          {objName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2.5 text-xs text-slate-600">
               <label className="inline-flex cursor-pointer items-center gap-2">

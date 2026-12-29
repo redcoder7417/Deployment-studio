@@ -9,6 +9,26 @@ export const MAX_RETRIEVE_COMPONENTS = 25;
 // Disallow control characters, wildcards, and XML/path special characters in fullNames
 const UNSAFE_NAME_REGEX = /[\x00-\x1f<>*"'\\]/;
 const VALID_METADATA_TYPE_SYNTAX = /^[A-Za-z][A-Za-z0-9_]{1,80}$/;
+const VALID_OBJECT_NAME_SYNTAX = /^[A-Za-z][A-Za-z0-9_]{0,120}$/;
+
+export function validateObjectName(rawObjectName) {
+  if (!rawObjectName || typeof rawObjectName !== 'string' || !rawObjectName.trim()) {
+    throw new AppError(
+      'Salesforce object API name is required.',
+      400,
+      'INVALID_OBJECT_NAME'
+    );
+  }
+  const trimmed = rawObjectName.trim();
+  if (!VALID_OBJECT_NAME_SYNTAX.test(trimmed)) {
+    throw new AppError(
+      `Invalid Salesforce object API name "${trimmed}".`,
+      400,
+      'INVALID_OBJECT_NAME'
+    );
+  }
+  return trimmed;
+}
 
 export function validateMetadataType(typeName, { allowDynamic = false } = {}) {
   if (!typeName || typeof typeName !== 'string') {

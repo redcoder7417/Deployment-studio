@@ -1,6 +1,6 @@
 import api from './api';
 
-const PACKAGE_TIMEOUT = 30000;
+const PACKAGE_TIMEOUT = 120000;
 
 const packageService = {
   async getConfig() {

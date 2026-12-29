@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
+import { isCancelledError } from '../../services/api';
 import packageService from '../../services/packageService';
 import riskService from '../../services/riskService';
 import deploymentService from '../../services/deploymentService';
@@ -30,7 +31,10 @@ export default function RiskValidationPage() {
     backendConnected,
     packageDraft,
     openAiAgent,
+    runTrackedOperation,
   } = useAppContext();
+
+  const executeTracked = runTrackedOperation || (async (_meta, task) => task({}));
 
   const connectedOrgs = useMemo(
     () => organizations.filter((o) => o.connectionStatus === 'Connected'),
@@ -160,10 +164,21 @@ export default function RiskValidationPage() {
     setRiskLoading(true);
     setErrorMessage('');
     try {
-      const res = await riskService.analyzeRisk(buildPayloadBase());
+      const payload = buildPayloadBase();
+      const res = await executeTracked(
+        {
+          title: 'Running Deployment Risk Analysis',
+          stage: 'Evaluating destructive changes, dependencies, and Apex rules...',
+        },
+        () => riskService.analyzeRisk(payload)
+      );
       setAssessment(res.data);
     } catch (err) {
-      setErrorMessage(err.message || 'Risk analysis failed.');
+      if (isCancelledError(err)) {
+        setErrorMessage('Risk analysis terminated by user.');
+      } else {
+        setErrorMessage(err.message || 'Risk analysis failed.');
+      }
     } finally {
       setRiskLoading(false);
     }
@@ -178,16 +193,27 @@ export default function RiskValidationPage() {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
-      const res = await deploymentService.startJob({
+      const payload = {
         ...buildPayloadBase(),
         operationType: 'validation',
         checkOnly: true,
         testLevel,
         runTests,
-      });
+      };
+      const res = await executeTracked(
+        {
+          title: 'Starting Check-Only Validation',
+          stage: 'Submitting validation package to Salesforce Metadata API...',
+        },
+        () => deploymentService.startJob(payload)
+      );
       setValidationJob(res.data);
     } catch (err) {
-      setErrorMessage(err.message || 'Check-only validation could not start.');
+      if (isCancelledError(err)) {
+        setErrorMessage('Validation request terminated by user.');
+      } else {
+        setErrorMessage(err.message || 'Check-only validation could not start.');
+      }
     } finally {
       setValidating(false);
     }
@@ -239,9 +265,9 @@ export default function RiskValidationPage() {
             <button
               type="button"
               onClick={() => navigate('/process-monitor')}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="stitch-btn-secondary"
             >
-              <ExternalLink className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <ExternalLink className="h-4 w-4 text-[#434655]" aria-hidden="true" />
               Process Monitor
             </button>
           </div>
@@ -261,7 +287,7 @@ export default function RiskValidationPage() {
             <button
               type="button"
               onClick={() => navigate('/organizations')}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded bg-[#2563EB] px-4 text-xs font-medium text-white hover:bg-[#1D4ED8]"
+              className="stitch-btn-primary"
             >
               Go to Organizations
             </button>
@@ -269,7 +295,7 @@ export default function RiskValidationPage() {
         />
       ) : (
         <>
-          <div className="mb-5 rounded border border-[#E2E8F0] bg-white p-4">
+          <div className="stitch-glass-panel mb-5 p-5">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
               <div className="md:col-span-4">
                 <FilterDropdown
@@ -308,7 +334,7 @@ export default function RiskValidationPage() {
               </div>
             </div>
 
-            <div className="mt-3 grid grid-cols-1 gap-3 border-t border-[#E2E8F0] pt-3 md:grid-cols-12 md:items-end">
+            <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[#C3C6D7]/50 pt-4 md:grid-cols-12 md:items-end">
               <div className="md:col-span-3">
                 <FilterDropdown
                   id="rv-test-level"
@@ -327,7 +353,7 @@ export default function RiskValidationPage() {
               <div className="md:col-span-4">
                 <label
                   htmlFor="rv-run-tests"
-                  className="mb-1 block text-xs font-medium text-slate-600"
+                  className="mb-1.5 block text-xs font-semibold text-[#434655]"
                 >
                   Specified Test Classes (comma-separated)
                 </label>
@@ -338,18 +364,18 @@ export default function RiskValidationPage() {
                   onChange={(e) => setRunTestsInput(e.target.value)}
                   disabled={testLevel !== 'RunSpecifiedTests'}
                   placeholder="OrderControllerTest, BillingServiceTest"
-                  className="h-8.5 w-full rounded border border-[#E2E8F0] bg-white px-3 text-xs text-slate-800 disabled:bg-slate-100"
+                  className="h-9.5 w-full rounded-[10px] border border-[#C3C6D7]/80 bg-white/90 px-3 text-xs text-[#191B23] focus:border-[#004AC6] focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none disabled:bg-[#F3F3FE]"
                 />
               </div>
 
-              <div className="flex flex-wrap gap-2 md:col-span-5 md:justify-end">
+              <div className="flex flex-wrap gap-2.5 md:col-span-5 md:justify-end">
                 <button
                   type="button"
                   onClick={handleRunRisk}
                   disabled={!canAnalyze || riskLoading}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  className="stitch-btn-secondary"
                 >
-                  <ShieldAlert className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                  <ShieldAlert className="h-4 w-4 text-amber-600" aria-hidden="true" />
                   {riskLoading ? 'Analyzing Risk...' : 'Analyze Risk'}
                 </button>
 
@@ -357,9 +383,9 @@ export default function RiskValidationPage() {
                   type="button"
                   onClick={handleRunValidation}
                   disabled={!canValidate || validating}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded bg-[#2563EB] px-4 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                  className="stitch-btn-primary"
                 >
-                  <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
                   {validating ? 'Starting Validation...' : 'Run Check-Only Validation'}
                 </button>
               </div>
@@ -384,8 +410,8 @@ export default function RiskValidationPage() {
 
           {/* Check-Only Validation Status Panel */}
           {validationJob && (
-            <div className="mb-5 rounded border border-[#E2E8F0] bg-white p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
+            <div className="stitch-glass-card mb-5 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C3C6D7]/50 pb-3">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="h-4 w-4 text-[#2563EB]" aria-hidden="true" />
                   <h2 className="text-sm font-semibold text-slate-900">
@@ -516,7 +542,7 @@ export default function RiskValidationPage() {
               </div>
 
               {assessment.recommendations?.length > 0 && (
-                <div className="mb-4 rounded border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-slate-800">
+                <div className="mb-4 rounded-[14px] border border-[#2563EB]/20 bg-[#DBE1FF]/35 px-4 py-3 text-xs text-[#191B23]">
                   <div className="mb-1 font-semibold text-slate-900">
                     Recommended Pre-Deployment Actions
                   </div>

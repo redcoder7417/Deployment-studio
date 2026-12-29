@@ -24,7 +24,7 @@ export async function assistWithDeploymentContext(
     rawErrorText = '',
     question = '',
   } = {},
-  { llmInvoker = invokeConfiguredLlm } = {}
+  { llmInvoker = invokeConfiguredLlm, signal = undefined } = {}
 ) {
   if (
     !jobId &&
@@ -104,6 +104,7 @@ export async function assistWithDeploymentContext(
     systemPrompt:
       'You are an enterprise Salesforce DevOps diagnostic assistant inside Deploy Studio. Base explanations strictly on provided facts, separate verified Salesforce findings from hypotheses, and never recommend bypassing check-only validation.',
     userPrompt: JSON.stringify(contextSummary, null, 2),
+    signal,
   });
 
   const sections = [];
@@ -221,6 +222,7 @@ export async function chatWithAppAgent(
   {
     llmInvoker = invokeConfiguredLlm,
     explorerFn = exploreWorkspaceContext,
+    signal = undefined,
   } = {}
 ) {
   const cleanQuestion = String(question || '').trim();
@@ -272,6 +274,7 @@ export async function chatWithAppAgent(
     systemPrompt:
       'You are the Deploy Studio Workspace AI Agent embedded in an enterprise Salesforce DevOps desktop application. You have read-only access to the full workspaceSnapshot provided in JSON (connected orgs, cached metadata inventory & XML excerpts, comparisons, packages, active package draft, dependency analyses, risk assessments, deployment/validation jobs, analytics, and settings). Structure your response cleanly using concise Markdown headings (###), crisp bullet points (- ), bold labels (**Label**), and backticks (`ApiName` / `jobId`) for technical identifiers. Answer strictly from observed workspace facts, never fabricate component names or deployment statuses, and keep guidance direct and actionable.',
     userPrompt: JSON.stringify(userPromptPayload, null, 2),
+    signal,
   });
 
   const answer =

@@ -19,23 +19,47 @@ const organizationService = {
     return response.data;
   },
 
-  async connectWithToken(payload) {
-    const response = await api.post('/organizations/connect-token', payload);
+  async connectWithToken(payload, options = {}) {
+    const response = await api.post('/organizations/connect-token', payload, {
+      timeout: 60000,
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.operationId ? { operationId: options.operationId } : {}),
+    });
     return response.data;
   },
 
-  async connectWithSfdx(payload) {
-    const response = await api.post('/organizations/connect-sfdx', payload);
+  async connectWithSfdx(payload, options = {}) {
+    const response = await api.post('/organizations/connect-sfdx', payload, {
+      timeout: 60000,
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.operationId ? { operationId: options.operationId } : {}),
+    });
     return response.data;
   },
 
-  async testConnection(id) {
-    const response = await api.post(`/organizations/${id}/test`);
+  async testConnection(id, options = {}) {
+    const response = await api.post(
+      `/organizations/${id}/test`,
+      {},
+      {
+        timeout: 60000,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.operationId ? { operationId: options.operationId } : {}),
+      }
+    );
     return response.data;
   },
 
-  async refreshToken(id) {
-    const response = await api.post(`/organizations/${id}/refresh`);
+  async refreshToken(id, options = {}) {
+    const response = await api.post(
+      `/organizations/${id}/refresh`,
+      {},
+      {
+        timeout: 60000,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.operationId ? { operationId: options.operationId } : {}),
+      }
+    );
     return response.data;
   },
 

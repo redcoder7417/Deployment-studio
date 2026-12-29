@@ -1,6 +1,11 @@
 import axios from 'axios';
 import env from '../../config/env.js';
 import { AppError } from '../../utils/AppError.js';
+import {
+  createCancelledError,
+  isOperationCancelledError,
+  throwIfAborted,
+} from '../../utils/operationRegistry.js';
 import { validateSalesforceUrl } from '../../utils/sfEndpoints.js';
 import {
   buildCancelDeploySoap,
@@ -17,8 +22,8 @@ import {
 } from './salesforceXml.service.js';
 
 const DEFAULT_POLL_INTERVAL_MS = 1500;
-const DEFAULT_MAX_POLLS = 45;
-const DEFAULT_SOAP_TIMEOUT_MS = 90000;
+const DEFAULT_MAX_POLLS = 180;
+const DEFAULT_SOAP_TIMEOUT_MS = 180000;
 
 async function postSoapRequest({
   instanceUrl,
@@ -26,7 +31,9 @@ async function postSoapRequest({
   apiVersion = env.sfApiVersion,
   httpClient = axios,
   timeoutMs = DEFAULT_SOAP_TIMEOUT_MS,
+  signal = undefined,
 }) {
+  throwIfAborted(signal);
   const validOrigin = validateSalesforceUrl(instanceUrl);
   const endpoint = `${validOrigin}/services/Soap/m/${apiVersion}`;
 
@@ -38,9 +45,13 @@ async function postSoapRequest({
       },
       timeout: timeoutMs,
       responseType: 'text',
+      ...(signal ? { signal } : {}),
     });
     return response.data;
   } catch (error) {
+    if (isOperationCancelledError(error)) {
+      throw createCancelledError('Salesforce Metadata API request terminated by user.');
+    }
     // Salesforce SOAP faults often return HTTP 500 with a valid SOAP Fault XML body
     if (error?.response?.data && typeof error.response.data === 'string') {
       return error.response.data;
@@ -98,6 +109,7 @@ export async function describeMetadata({
   accessToken,
   apiVersion = env.sfApiVersion,
   httpClient = axios,
+  signal = undefined,
 }) {
   const envelope = buildDescribeMetadataSoap(accessToken, apiVersion);
   const xmlText = await postSoapRequest({
@@ -105,6 +117,7 @@ export async function describeMetadata({
     soapEnvelope: envelope,
     apiVersion,
     httpClient,
+    signal,
   });
 
   const result = parseMetadataSoapResponse(xmlText, 'describeMetadataResponse');
@@ -138,6 +151,7 @@ export async function listMetadata({
   queries = null,
   apiVersion = env.sfApiVersion,
   httpClient = axios,
+  signal = undefined,
 }) {
   const effectiveQueries =
     Array.isArray(queries) && queries.length > 0
@@ -147,6 +161,7 @@ export async function listMetadata({
   const allResults = [];
 
   for (let i = 0; i < effectiveQueries.length; i += 3) {
+    throwIfAborted(signal);
     const batch = effectiveQueries.slice(i, i + 3);
     const envelope = buildListMetadataSoap(accessToken, batch, apiVersion);
 
@@ -155,6 +170,7 @@ export async function listMetadata({
       soapEnvelope: envelope,
       apiVersion,
       httpClient,
+      signal,
     });
 
     const result = parseMetadataSoapResponse(xmlText, 'listMetadataResponse');
@@ -188,6 +204,7 @@ export async function startRetrieve({
   fullNames,
   apiVersion = env.sfApiVersion,
   httpClient = axios,
+  signal = undefined,
 }) {
   const envelope = buildRetrieveSoap(
     accessToken,
@@ -200,6 +217,7 @@ export async function startRetrieve({
     soapEnvelope: envelope,
     apiVersion,
     httpClient,
+    signal,
   });
 
   const result = parseMetadataSoapResponse(xmlText, 'retrieveResponse');
@@ -228,6 +246,7 @@ export async function checkRetrieveStatus({
   includeZip = true,
   apiVersion = env.sfApiVersion,
   httpClient = axios,
+  signal = undefined,
 }) {
   const envelope = buildCheckRetrieveStatusSoap(
     accessToken,
@@ -239,6 +258,7 @@ export async function checkRetrieveStatus({
     soapEnvelope: envelope,
     apiVersion,
     httpClient,
+    signal,
   });
 
   const result = parseMetadataSoapResponse(
@@ -287,6 +307,7 @@ export async function retrieveAndExtract({
     fullNames,
     apiVersion,
     httpClient,
+    signal,
   });
 
   onProgress?.('Waiting for Salesforce');
@@ -308,6 +329,7 @@ export async function retrieveAndExtract({
       includeZip: true,
       apiVersion,
       httpClient,
+      signal,
     });
 
     if (statusResult.done) {
@@ -370,6 +392,7 @@ export async function retrievePackageZip({
     soapEnvelope: envelope,
     apiVersion,
     httpClient,
+    signal,
   });
 
   const startRes = parseMetadataSoapResponse(xmlText, 'retrieveResponse');
@@ -390,6 +413,7 @@ export async function retrievePackageZip({
       includeZip: true,
       apiVersion,
       httpClient,
+      signal,
     });
     if (statusResult.done) break;
     if (attempt < maxPolls) await sleep(pollIntervalMs, signal);
@@ -433,6 +457,7 @@ export async function startDeploy({
   deployOptions = {},
   apiVersion = env.sfApiVersion,
   httpClient = axios,
+  signal = undefined,
 }) {
   const envelope = buildDeploySoap(accessToken, zipFileBase64, deployOptions);
   const xmlText = await postSoapRequest({
@@ -440,6 +465,7 @@ export async function startDeploy({
     soapEnvelope: envelope,
     apiVersion,
     httpClient,
+    signal,
   });
 
   const result = parseMetadataSoapResponse(xmlText, 'deployResponse');
@@ -468,6 +494,7 @@ export async function checkDeployStatus({
   includeDetails = true,
   apiVersion = env.sfApiVersion,
   httpClient = axios,
+  signal = undefined,
 }) {
   const envelope = buildCheckDeployStatusSoap(
     accessToken,
@@ -479,6 +506,7 @@ export async function checkDeployStatus({
     soapEnvelope: envelope,
     apiVersion,
     httpClient,
+    signal,
   });
 
   const result = parseMetadataSoapResponse(

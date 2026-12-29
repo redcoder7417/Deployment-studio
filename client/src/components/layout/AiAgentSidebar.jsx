@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
+import { isCancelledError } from '../../services/api';
 import aiService from '../../services/aiService';
 import { getRouteMeta } from '../../utils/navigation';
 import FormattedAiMessage from '../common/FormattedAiMessage';
@@ -33,7 +34,10 @@ export default function AiAgentSidebar() {
     setAiAgentOpen,
     toggleAiAgent,
     aiAgentRequest,
+    runTrackedOperation,
   } = useAppContext();
+
+  const executeTracked = runTrackedOperation || (async (_meta, task) => task({}));
 
   const routeMeta = getRouteMeta(pathname);
   const connectedCount = useMemo(
@@ -73,7 +77,7 @@ export default function AiAgentSidebar() {
     setLoading(true);
 
     try {
-      const res = await aiService.askAgent({
+      const payload = {
         question: clean,
         messages: nextHistory.slice(-10).map((m) => ({
           role: m.role,
@@ -83,7 +87,14 @@ export default function AiAgentSidebar() {
         activePageTitle: routeMeta.pageTitle,
         packageDraft,
         jobId: explicitJobId || null,
-      });
+      };
+      const res = await executeTracked(
+        {
+          title: 'Deploy Studio AI Agent',
+          stage: 'Inspecting workspace context and generating response...',
+        },
+        () => aiService.askAgent(payload)
+      );
 
       const data = res.data || {};
       if (data.llm) {
@@ -101,7 +112,11 @@ export default function AiAgentSidebar() {
         },
       ]);
     } catch (err) {
-      setErrorMessage(err.message || 'AI Agent could not process your request.');
+      if (isCancelledError(err)) {
+        setErrorMessage('AI Agent request terminated by user.');
+      } else {
+        setErrorMessage(err.message || 'AI Agent could not process your request.');
+      }
     } finally {
       setLoading(false);
     }
@@ -127,28 +142,28 @@ export default function AiAgentSidebar() {
     return (
       <aside
         aria-label="Collapsed AI Agent sidebar"
-        className="hidden w-10 shrink-0 flex-col items-center justify-between border-l border-[#E2E8F0] bg-white py-3 lg:flex"
+        className="hidden w-11 shrink-0 flex-col items-center justify-between border-l border-[#C3C6D7]/60 bg-white/75 py-3 backdrop-blur-xl lg:flex"
       >
         <button
           type="button"
           onClick={() => setAiAgentOpen(true)}
           aria-label="Expand AI Agent sidebar"
           title="Open Workspace AI Agent"
-          className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-[#172B4D] text-white hover:bg-[#1E3A63]"
+          className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[#004AC6] text-white shadow-md shadow-[#2563EB]/30 hover:bg-[#2563EB]"
         >
-          <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" />
+          <PanelRightOpen className="h-4 w-4" aria-hidden="true" />
         </button>
 
         <button
           type="button"
           onClick={() => setAiAgentOpen(true)}
-          className="my-4 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-slate-500 uppercase hover:text-[#2563EB]"
+          className="my-4 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-[#434655] uppercase hover:text-[#004AC6]"
           style={{ writingMode: 'vertical-rl' }}
         >
           AI Agent
         </button>
 
-        <Bot className="h-4 w-4 text-slate-400" aria-hidden="true" />
+        <Bot className="h-4 w-4 text-[#004AC6]" aria-hidden="true" />
       </aside>
     );
   }
@@ -156,19 +171,19 @@ export default function AiAgentSidebar() {
   return (
     <aside
       aria-label="Workspace AI Agent sidebar"
-      className="fixed inset-y-0 right-0 z-40 flex w-[340px] shrink-0 flex-col border-l border-[#E2E8F0] bg-white shadow-lg sm:w-[390px] lg:static lg:z-auto lg:shadow-none"
+      className="fixed inset-y-0 right-0 z-40 flex w-[340px] shrink-0 flex-col border-l border-[#C3C6D7]/60 bg-white/90 shadow-2xl backdrop-blur-2xl sm:w-[370px] lg:static lg:z-auto lg:shadow-none"
     >
       {/* Sidebar Header */}
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-3.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-[#172B4D] text-white">
+      <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#C3C6D7]/50 bg-white/60 px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[#004AC6] text-white shadow-md shadow-[#2563EB]/30">
             <Bot className="h-4 w-4" aria-hidden="true" />
           </span>
           <div className="min-w-0 leading-tight">
-            <div className="truncate text-xs font-semibold text-slate-900">
+            <div className="font-headline truncate text-[14px] font-semibold text-[#191B23]">
               Workspace AI Agent
             </div>
-            <div className="truncate text-[11px] text-slate-500">
+            <div className="font-mono truncate text-[11px] text-[#0F766E]">
               {lastLlmMeta?.usedExternalLlm
                 ? `${lastLlmMeta.provider} • ${lastLlmMeta.model}`
                 : 'Explores orgs, metadata & jobs'}
@@ -176,13 +191,13 @@ export default function AiAgentSidebar() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => navigate('/settings')}
             aria-label="AI Provider Settings"
             title="Configure LLM Provider & API Key"
-            className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+            className="flex h-8 w-8 items-center justify-center rounded-[10px] border border-[#C3C6D7]/60 bg-white/80 text-[#434655] hover:bg-[#F3F3FE] hover:text-[#191B23]"
           >
             <Settings className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -194,7 +209,7 @@ export default function AiAgentSidebar() {
             }}
             aria-label="Clear AI conversation"
             title="Clear conversation"
-            className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+            className="flex h-8 w-8 items-center justify-center rounded-[10px] border border-[#C3C6D7]/60 bg-white/80 text-[#434655] hover:bg-[#F3F3FE] hover:text-[#191B23]"
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -203,7 +218,7 @@ export default function AiAgentSidebar() {
             onClick={toggleAiAgent}
             aria-label="Collapse AI Agent sidebar"
             title="Collapse AI Agent"
-            className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+            className="flex h-8 w-8 items-center justify-center rounded-[10px] border border-[#C3C6D7]/60 bg-white/80 text-[#434655] hover:bg-[#F3F3FE] hover:text-[#191B23]"
           >
             <PanelRightClose className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -211,24 +226,24 @@ export default function AiAgentSidebar() {
       </div>
 
       {/* Live App Context Awareness Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[#E2E8F0] bg-slate-50 px-3.5 py-2 text-[11px] text-slate-600">
-        <span className="font-medium text-slate-700">
-          Viewing: <span className="text-[#2563EB]">{routeMeta.pageTitle}</span>
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[#C3C6D7]/45 bg-[#DBE1FF]/45 px-4 py-2 text-[11px] text-[#182D63]">
+        <span className="font-semibold">
+          Context: <span className="text-[#004AC6]">{routeMeta.pageTitle}</span>
         </span>
-        <span className="tabular-nums text-slate-500">
+        <span className="font-mono tabular-nums text-[#434655]">
           {connectedCount} orgs • {packageDraft.components.length} draft • {deployments.length} jobs
         </span>
       </div>
 
       {/* Quick Prompts */}
-      <div className="flex flex-wrap gap-1.5 border-b border-[#E2E8F0] bg-white px-3.5 py-2">
+      <div className="flex flex-wrap gap-1.5 border-b border-[#C3C6D7]/45 bg-white/60 px-4 py-2.5">
         {QUICK_PROMPTS.map((item) => (
           <button
             key={item.label}
             type="button"
             disabled={loading}
             onClick={() => sendQuestion(item.prompt)}
-            className="rounded border border-[#E2E8F0] bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-[#2563EB]/40 hover:bg-blue-50 hover:text-[#2563EB] disabled:opacity-50"
+            className="rounded-full border border-[#C3C6D7]/60 bg-[#F3F3FE] px-2.5 py-1 text-[11px] font-medium text-[#434655] transition-colors hover:border-[#004AC6]/40 hover:bg-[#DBE1FF]/60 hover:text-[#004AC6] disabled:opacity-50"
           >
             {item.label}
           </button>
@@ -236,10 +251,10 @@ export default function AiAgentSidebar() {
       </div>
 
       {/* Chat Thread */}
-      <div className="flex-1 space-y-3 overflow-y-auto bg-[#F5F6F8] px-3.5 py-3">
+      <div className="flex-1 space-y-3 overflow-y-auto bg-[#F4F7FB]/55 px-4 py-3.5">
         {messages.length === 0 && (
-          <div className="rounded border border-[#E2E8F0] bg-white p-3 text-xs leading-relaxed text-slate-600">
-            <div className="font-semibold text-slate-800">
+          <div className="rounded-[14px] border border-[#C3C6D7]/55 bg-white/85 p-3.5 text-xs leading-relaxed text-[#434655] shadow-xs">
+            <div className="font-headline font-semibold text-[#191B23]">
               Ask anything across Deploy Studio
             </div>
             <p className="mt-1">
@@ -251,30 +266,30 @@ export default function AiAgentSidebar() {
         {messages.map((msg) =>
           msg.role === 'user' ? (
             <div key={msg.id} className="flex justify-end">
-              <div className="max-w-[85%] rounded bg-[#2563EB] px-3 py-2 text-xs leading-relaxed text-white">
+              <div className="max-w-[85%] rounded-[14px] bg-[#004AC6] px-3.5 py-2.5 text-xs leading-relaxed text-white shadow-sm shadow-[#2563EB]/25">
                 {msg.content}
               </div>
             </div>
           ) : (
             <div
               key={msg.id}
-              className="rounded border border-[#E2E8F0] bg-white p-3 text-xs text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+              className="rounded-[16px] border border-[#004AC6]/20 bg-white/90 p-3.5 text-xs text-[#191B23] shadow-sm backdrop-blur-md"
             >
-              <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#E2E8F0] pb-1.5">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#172B4D]">
-                  <Bot className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+              <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#C3C6D7]/45 pb-1.5">
+                <span className="font-headline inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#191B23]">
+                  <Bot className="h-3.5 w-3.5 text-[#004AC6]" aria-hidden="true" />
                   Deploy Studio Agent
                 </span>
                 {msg.llm && (
-                  <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                  <span className="rounded-full border border-[#C3C6D7]/60 bg-[#F3F3FE] px-2 py-0.5 font-mono text-[10px] font-medium text-[#434655]">
                     {msg.llm.usedExternalLlm ? `${msg.llm.provider} · ${msg.llm.model}` : 'Offline Explorer'}
                   </span>
                 )}
               </div>
 
               {msg.llm?.warning && (
-                <div className="mb-2 flex items-start gap-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
-                  <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-700" aria-hidden="true" />
+                <div className="mb-2 flex items-start gap-1.5 rounded-[10px] border border-[#B45309]/25 bg-[#FEF3C7] px-2.5 py-1.5 text-[11px] text-[#78350F]">
+                  <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-[#B45309]" aria-hidden="true" />
                   <span>{msg.llm.warning}</span>
                 </div>
               )}
@@ -282,14 +297,14 @@ export default function AiAgentSidebar() {
               <FormattedAiMessage content={msg.content} />
 
               {msg.exploredSummary && (
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[#E2E8F0] pt-2 text-[10px] text-slate-500">
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5">
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[#C3C6D7]/45 pt-2 font-mono text-[10px] text-[#434655]">
+                  <span className="rounded-full bg-[#EDEDF9] px-2 py-0.5">
                     {msg.exploredSummary.organizationsCount} orgs
                   </span>
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5">
+                  <span className="rounded-full bg-[#EDEDF9] px-2 py-0.5">
                     {msg.exploredSummary.matchedMetadataCount} metadata matches
                   </span>
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5">
+                  <span className="rounded-full bg-[#EDEDF9] px-2 py-0.5">
                     {msg.exploredSummary.jobsCount} jobs
                   </span>
                 </div>
@@ -299,8 +314,8 @@ export default function AiAgentSidebar() {
         )}
 
         {loading && (
-          <div className="flex items-center gap-2 rounded border border-[#E2E8F0] bg-white px-3 py-2.5 text-xs text-slate-600">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2563EB]" aria-hidden="true" />
+          <div className="flex items-center gap-2 rounded-[14px] border border-[#C3C6D7]/55 bg-white/90 px-3.5 py-3 text-xs text-[#434655]">
+            <Loader2 className="h-4 w-4 animate-spin text-[#004AC6]" aria-hidden="true" />
             <span>Exploring workspace data and generating answer...</span>
           </div>
         )}
@@ -308,7 +323,7 @@ export default function AiAgentSidebar() {
         {errorMessage && (
           <div
             role="alert"
-            className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+            className="rounded-[12px] border border-[#BA1A1A]/30 bg-[#FFDAD6] px-3 py-2 text-xs text-[#93000A]"
           >
             {errorMessage}
           </div>
@@ -323,7 +338,7 @@ export default function AiAgentSidebar() {
           e.preventDefault();
           sendQuestion(input);
         }}
-        className="border-t border-[#E2E8F0] bg-white p-3"
+        className="border-t border-[#C3C6D7]/50 bg-white/80 p-3.5"
       >
         <label htmlFor="ai-sidebar-input" className="sr-only">
           Ask Workspace AI Agent
@@ -341,18 +356,18 @@ export default function AiAgentSidebar() {
               }
             }}
             placeholder="Ask about orgs, metadata, diffs, dependencies, or errors..."
-            className="w-full resize-none rounded border border-[#E2E8F0] px-2.5 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] focus:outline-none"
+            className="w-full resize-none rounded-[12px] border border-[#C3C6D7]/70 bg-[#F3F3FE]/85 px-3 py-2 text-xs text-[#191B23] placeholder:text-[#434655]/75 focus:border-[#004AC6] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none"
           />
           <div className="flex items-center justify-between">
-            <span className="text-[10px] text-slate-400">
+            <span className="text-[10px] text-[#737686]">
               Enter to send • Shift+Enter for new line
             </span>
             <button
               type="submit"
               disabled={loading || !input.trim()}
-              className="inline-flex h-7.5 items-center gap-1.5 rounded bg-[#2563EB] px-3 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50"
+              className="stitch-btn-primary min-h-[38px] px-4 text-xs"
             >
-              <Send className="h-3 w-3" aria-hidden="true" />
+              <Send className="h-3.5 w-3.5" aria-hidden="true" />
               Ask
             </button>
           </div>

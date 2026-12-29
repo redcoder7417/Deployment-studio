@@ -1,15 +1,19 @@
 import api from './api';
 
-const COMPARISON_TIMEOUT = 120000;
+const COMPARISON_TIMEOUT = 300000;
 
 const comparisonService = {
-  async runComparison({
-    sourceOrgId,
-    targetOrgId,
-    metadataTypes = null,
-    scope = 'core',
-    refresh = false,
-  }) {
+  async runComparison(
+    {
+      sourceOrgId,
+      targetOrgId,
+      metadataTypes = null,
+      objectName = null,
+      scope = 'core',
+      refresh = false,
+    },
+    options = {}
+  ) {
     const response = await api.post(
       '/comparisons',
       {
@@ -18,9 +22,14 @@ const comparisonService = {
         ...(metadataTypes && metadataTypes.length > 0
           ? { metadataTypes }
           : { scope }),
+        ...(objectName ? { objectName } : {}),
         refresh,
       },
-      { timeout: COMPARISON_TIMEOUT }
+      {
+        timeout: COMPARISON_TIMEOUT,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.operationId ? { operationId: options.operationId } : {}),
+      }
     );
     return response.data;
   },

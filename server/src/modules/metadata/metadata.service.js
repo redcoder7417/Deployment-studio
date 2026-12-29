@@ -2,9 +2,14 @@ import {
   describeMetadata,
   listMetadata,
 } from '../../integrations/salesforce/metadataApi.client.js';
+import {
+  describeSObject,
+  queryTooling,
+} from '../../integrations/salesforce/toolingApi.client.js';
 import { withOrgAuthRetry } from '../../services/salesforceAuthService.js';
 import { findOrganizationByIdRaw } from '../../services/organizationStore.js';
 import { AppError } from '../../utils/AppError.js';
+import { throwIfAborted } from '../../utils/operationRegistry.js';
 import {
   normalizeMetadataInventory,
   buildStableComponentId,
@@ -19,6 +24,7 @@ import {
 import {
   validateComponentFullName,
   validateMetadataType,
+  validateObjectName,
   validateRetrieveRequest,
 } from './metadata.validator.js';
 import {
@@ -33,7 +39,10 @@ import {
   saveCachedMetadataTypes,
   upsertInventorySnapshot,
 } from './metadataStore.js';
-import { fetchToolingSupplement } from './toolingMetadata.service.js';
+import {
+  fetchObjectFieldsViaRestAndTooling,
+  fetchToolingSupplement,
+} from './toolingMetadata.service.js';
 import {
   getRetrievalJob,
   startMetadataRetrievalJob,
@@ -48,8 +57,10 @@ export async function discoverMetadataTypes(
     refresh = false,
     authRunner = withOrgAuthRetry,
     metadataClient = { describeMetadata },
+    signal = undefined,
   } = {}
 ) {
+  throwIfAborted(signal);
   const org = await findOrganizationByIdRaw(orgId);
   if (!org) {
     throw new AppError('Organization not found.', 404, 'ORG_NOT_FOUND');
@@ -72,6 +83,7 @@ export async function discoverMetadataTypes(
       instanceUrl: creds.instanceUrl,
       accessToken: creds.accessToken,
       apiVersion: creds.apiVersion,
+      signal,
     })
   );
 
@@ -177,6 +189,155 @@ export function getMetadataCatalog() {
   };
 }
 
+export async function listObjectCustomFields(
+  orgId,
+  rawObjectName,
+  {
+    refresh = false,
+    includeDeleted = false,
+    authRunner = withOrgAuthRetry,
+    restClient = { describeSObject, queryTooling },
+    fieldsFetcher = fetchObjectFieldsViaRestAndTooling,
+    signal = undefined,
+  } = {}
+) {
+  throwIfAborted(signal);
+  const objectName = validateObjectName(rawObjectName);
+
+  const org = await findOrganizationByIdRaw(orgId);
+  if (!org) {
+    throw new AppError('Organization not found.', 404, 'ORG_NOT_FOUND');
+  }
+
+  if (!refresh) {
+    const cached = await getCachedInventory(orgId, 'CustomField', {
+      includeDeleted,
+      objectName,
+    });
+    if (cached) {
+      return {
+        ...cached,
+        organizationName: org.name,
+        metadataLabel: 'Custom Fields',
+        objectName,
+        cached: true,
+      };
+    }
+  }
+
+  const dedupKey = `CustomField::${objectName.toLowerCase()}`;
+  return runWithInventoryDedup(orgId, dedupKey, async () => {
+    const startedAt = new Date().toISOString();
+    try {
+      const describedResult = await authRunner(orgId, (creds) =>
+        fieldsFetcher({
+          instanceUrl: creds.instanceUrl,
+          accessToken: creds.accessToken,
+          apiVersion: creds.apiVersion,
+          objectName,
+          signal,
+          restClient,
+        })
+      );
+
+      const resolvedObjName = describedResult.object?.name || objectName;
+      const xmlKeysSet = await getXmlKeysForOrgType(orgId, 'CustomField');
+      const retrievedAt = new Date().toISOString();
+      const warnings = describedResult.warning ? [describedResult.warning] : [];
+
+      const components = (describedResult.fields || []).map((field) => {
+        const fullName = `${resolvedObjName}.${field.name}`;
+        const toolingRec =
+          describedResult.toolingByDeveloperName?.get(field.name.toLowerCase()) ||
+          describedResult.toolingByDeveloperName?.get(
+            field.name.replace(/__c$/i, '').toLowerCase()
+          ) ||
+          null;
+
+        const isCustom = Boolean(field.custom);
+        return {
+          id: buildStableComponentId(orgId, 'CustomField', fullName),
+          name: field.name,
+          fullName,
+          logicalName: fullName,
+          type: 'CustomField',
+          metadataType: 'CustomField',
+          source: toolingRec
+            ? 'SObject Describe + Tooling API'
+            : 'SObject Describe REST',
+          toolingId: toolingRec?.Id || null,
+          salesforceId: null,
+          namespacePrefix: toolingRec?.NamespacePrefix || null,
+          apiVersion: null,
+          lastModifiedDate: toolingRec?.LastModifiedDate || null,
+          lastModifiedBy: null,
+          createdDate: null,
+          createdBy: null,
+          manageableState: null,
+          tableEnumOrId: resolvedObjName,
+          fileName: `objects/${resolvedObjName}/fields/${field.name}.field-meta.xml`,
+          status: isCustom ? 'Custom Field' : 'Standard Field',
+          fieldLabel: field.label || null,
+          fieldType: field.type || null,
+          custom: isCustom,
+          inventoryState: 'Active',
+          hasXml: xmlKeysSet.has(fullName),
+          firstSeenAt: retrievedAt,
+          lastSeenAt: retrievedAt,
+          deletedAt: null,
+        };
+      });
+
+      const source = describedResult.toolingEnriched
+        ? 'SObject Describe + Tooling API'
+        : 'SObject Describe REST';
+
+      const syncStats = await upsertInventorySnapshot(orgId, 'CustomField', {
+        components,
+        syncMode: 'full',
+        source,
+        warnings,
+        startedAt,
+        retrievedAt,
+        objectName: resolvedObjName,
+      });
+
+      const persisted = await getCachedInventory(orgId, 'CustomField', {
+        includeDeleted,
+        objectName: resolvedObjName,
+      });
+
+      return {
+        ...(persisted || {
+          organizationId: orgId,
+          metadataType: 'CustomField',
+          objectName: resolvedObjName,
+          source,
+          count: components.length,
+          deletedCount: 0,
+          retrievedAt,
+          warnings,
+          components,
+        }),
+        organizationName: org.name,
+        metadataLabel: 'Custom Fields',
+        objectName: resolvedObjName,
+        objectLabel: describedResult.object?.label || resolvedObjName,
+        syncStats,
+        cached: false,
+      };
+    } catch (error) {
+      await recordFailedSync(orgId, 'CustomField', {
+        syncMode: 'full',
+        errorMessage: error.message || `Failed to describe fields for ${objectName}.`,
+        startedAt,
+        objectName,
+      }).catch(() => {});
+      throw error;
+    }
+  });
+}
+
 export async function listMetadataComponents(
   orgId,
   rawType,
@@ -184,12 +345,24 @@ export async function listMetadataComponents(
     refresh = false,
     refreshMode = 'full',
     includeDeleted = false,
+    objectName = null,
     authRunner = withOrgAuthRetry,
     metadataClient = { describeMetadata, listMetadata },
     toolingFetcher = fetchToolingSupplement,
+    signal = undefined,
   } = {}
 ) {
+  throwIfAborted(signal);
   const typeConfig = validateMetadataType(rawType, { allowDynamic: true });
+
+  if (typeConfig.name === 'CustomField' && objectName) {
+    return listObjectCustomFields(orgId, objectName, {
+      refresh,
+      includeDeleted,
+      authRunner,
+      signal,
+    });
+  }
 
   const org = await findOrganizationByIdRaw(orgId);
   if (!org) {
@@ -221,6 +394,7 @@ export async function listMetadataComponents(
         refresh: false,
         authRunner,
         metadataClient,
+        signal,
       });
 
       const typeStatus = typeDiscovery.types.find(
@@ -265,6 +439,7 @@ export async function listMetadataComponents(
               accessToken: creds.accessToken,
               metadataType: folderType,
               apiVersion: creds.apiVersion,
+              signal,
             });
 
             const folderQueries = folders
@@ -282,6 +457,7 @@ export async function listMetadataComponents(
                 metadataType: typeConfig.name,
                 queries: folderQueries,
                 apiVersion: creds.apiVersion,
+                signal,
               });
             }
           } else {
@@ -290,6 +466,7 @@ export async function listMetadataComponents(
               accessToken: creds.accessToken,
               metadataType: typeConfig.name,
               apiVersion: creds.apiVersion,
+              signal,
             });
           }
 
@@ -302,6 +479,7 @@ export async function listMetadataComponents(
               effectiveMode === 'incremental'
                 ? priorSync?.completedAt || priorSync?.startedAt
                 : null,
+            signal,
           });
 
           return { metadataItems: items, toolingResult: tooling };
@@ -461,7 +639,7 @@ export async function getComponentDetails(
 export async function retrieveMetadataComponents(
   orgId,
   body,
-  { asyncMode = false, retrievalDeps = {} } = {}
+  { asyncMode = false, retrievalDeps = {}, signal = undefined } = {}
 ) {
   const org = await findOrganizationByIdRaw(orgId);
   if (!org) {
@@ -474,6 +652,7 @@ export async function retrieveMetadataComponents(
     organizationId: orgId,
     metadataType,
     fullNames,
+    signal,
     ...retrievalDeps,
   });
 

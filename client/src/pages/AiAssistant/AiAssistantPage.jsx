@@ -8,6 +8,8 @@ import {
   Settings,
   Sparkles,
 } from 'lucide-react';
+import { useAppContext } from '../../context/AppContext';
+import { isCancelledError } from '../../services/api';
 import aiService from '../../services/aiService';
 import deploymentService from '../../services/deploymentService';
 import dependencyService from '../../services/dependencyService';
@@ -20,6 +22,8 @@ import FormattedAiMessage from '../../components/common/FormattedAiMessage';
 export default function AiAssistantPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { runTrackedOperation } = useAppContext();
+  const executeTracked = runTrackedOperation || (async (_meta, task) => task({}));
 
   const [jobs, setJobs] = useState([]);
   const [analyses, setAnalyses] = useState([]);
@@ -62,20 +66,31 @@ export default function AiAssistantPage() {
     setLoading(true);
     setErrorMessage('');
     try {
-      const res = await aiService.assist({
+      const payload = {
         jobId: selectedJobId || null,
         analysisId: selectedAnalysisId || null,
         comparisonId: selectedComparisonId || null,
         rawErrorText,
         question,
-      });
+      };
+      const res = await executeTracked(
+        {
+          title: 'Running AI Error Diagnosis',
+          stage: 'Analyzing Salesforce logs, dependencies, and risk findings...',
+        },
+        () => aiService.assist(payload)
+      );
       setResult(res.data);
       aiService
         .getUsage(10)
         .then((u) => setUsageLogs(u.data || []))
         .catch(() => {});
     } catch (err) {
-      setErrorMessage(err.message || 'AI Assistant could not complete analysis.');
+      if (isCancelledError(err)) {
+        setErrorMessage('AI diagnosis terminated by user.');
+      } else {
+        setErrorMessage(err.message || 'AI Assistant could not complete analysis.');
+      }
     } finally {
       setLoading(false);
     }
@@ -95,15 +110,15 @@ export default function AiAssistantPage() {
           <button
             type="button"
             onClick={() => navigate('/settings')}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="stitch-btn-secondary"
           >
-            <Settings className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+            <Settings className="h-4 w-4 text-[#434655]" aria-hidden="true" />
             Configure LLM Provider
           </button>
         }
       />
 
-      <div className="mb-4 rounded border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs text-slate-700">
+      <div className="mb-4 rounded-[14px] border border-[#2563EB]/20 bg-[#DBE1FF]/35 px-4 py-2.5 text-xs text-[#191B23]">
         Deploy Studio AI separates verified Salesforce results from inferred root causes and never executes deployments or overrides Salesforce validation.
       </div>
 
@@ -111,7 +126,7 @@ export default function AiAssistantPage() {
         {/* Left Context & Prompt Panel */}
         <form
           onSubmit={handleDiagnose}
-          className="space-y-3 rounded border border-[#E2E8F0] bg-white p-4 lg:col-span-5"
+          className="stitch-glass-panel space-y-3.5 p-5 lg:col-span-5"
         >
           <h2 className="text-sm font-semibold text-slate-900">
             Diagnostic Context
@@ -200,9 +215,9 @@ export default function AiAssistantPage() {
           <button
             type="submit"
             disabled={loading}
-            className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded bg-[#2563EB] px-4 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+            className="stitch-btn-primary w-full"
           >
-            <Send className="h-3.5 w-3.5" aria-hidden="true" />
+            <Send className="h-4 w-4" aria-hidden="true" />
             {loading ? 'Analyzing...' : 'Analyze & Explain'}
           </button>
         </form>
@@ -210,17 +225,17 @@ export default function AiAssistantPage() {
         {/* Right Structured Diagnostic Output */}
         <div className="space-y-4 lg:col-span-7">
           {!result ? (
-            <div className="flex flex-col items-center justify-center rounded border border-dashed border-[#E2E8F0] bg-white px-6 py-14 text-center">
-              <Bot className="mb-2 h-7 w-7 text-slate-400" aria-hidden="true" />
-              <h3 className="text-sm font-semibold text-slate-800">
+            <div className="stitch-glass-card flex flex-col items-center justify-center border-dashed px-6 py-14 text-center">
+              <Bot className="mb-2 h-7 w-7 text-[#434655]" aria-hidden="true" />
+              <h3 className="font-headline text-sm font-semibold text-[#191B23]">
                 Ready for Diagnostic Analysis
               </h3>
-              <p className="mt-1 max-w-md text-xs text-slate-500">
+              <p className="mt-1 max-w-md text-xs text-[#434655]">
                 Select a persisted deployment job, dependency analysis, or paste a Salesforce error message on the left to generate a grounded troubleshooting report.
               </p>
             </div>
           ) : (
-            <div className="space-y-4 rounded border border-[#E2E8F0] bg-white p-4">
+            <div className="stitch-glass-card space-y-4 p-5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
                 <div className="flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-[#2563EB]" />
@@ -284,7 +299,7 @@ export default function AiAssistantPage() {
           )}
 
           {usageLogs.length > 0 && (
-            <div className="rounded border border-[#E2E8F0] bg-white p-4">
+            <div className="stitch-glass-card p-5">
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-600">
                 Recent LLM Token Usage ({usageLogs.length})
               </h3>

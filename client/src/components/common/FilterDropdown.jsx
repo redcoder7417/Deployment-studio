@@ -14,7 +14,7 @@ export default function FilterDropdown({
       {label && (
         <label
           htmlFor={id}
-          className="text-xs font-medium text-slate-600"
+          className="text-[12px] font-semibold uppercase tracking-wider text-[#434655]"
         >
           {label}
         </label>
@@ -24,7 +24,7 @@ export default function FilterDropdown({
           id={id}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="h-8.5 w-full appearance-none rounded border border-[#E2E8F0] bg-white pr-8 pl-3 text-sm text-slate-800 focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] focus:outline-none"
+          className="h-11 w-full appearance-none rounded-[12px] border border-[#C3C6D7]/70 bg-[#F3F3FE]/85 pr-9 pl-3.5 text-sm text-[#191B23] transition-colors focus:border-[#004AC6] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none"
         >
           {placeholder && <option value="">{placeholder}</option>}
           {options.map((opt) => {

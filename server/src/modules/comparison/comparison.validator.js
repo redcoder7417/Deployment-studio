@@ -3,6 +3,7 @@ import { CORE_METADATA_TYPE_NAMES } from '../metadata/metadata.types.js';
 import {
   validateComponentFullName,
   validateMetadataType,
+  validateObjectName,
 } from '../metadata/metadata.validator.js';
 
 export function validateComparisonRequest(body) {
@@ -10,6 +11,7 @@ export function validateComparisonRequest(body) {
     sourceOrgId,
     targetOrgId,
     metadataTypes,
+    objectName = null,
     scope = 'core',
     refresh = false,
   } = body || {};
@@ -43,10 +45,13 @@ export function validateComparisonRequest(body) {
     resolvedTypes = [...CORE_METADATA_TYPE_NAMES];
   }
 
+  const validObjectName = objectName ? validateObjectName(objectName) : null;
+
   return {
     sourceOrgId: sourceOrgId.trim(),
     targetOrgId: targetOrgId.trim(),
     metadataTypes: resolvedTypes,
+    objectName: validObjectName,
     scope: resolvedTypes ? 'explicit' : 'all',
     refresh: Boolean(refresh),
   };

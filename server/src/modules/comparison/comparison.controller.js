@@ -9,7 +9,9 @@ import {
 
 export async function runComparisonHandler(req, res, next) {
   try {
-    const result = await runOrgComparison(req.body);
+    const result = await runOrgComparison(req.body, {
+      signal: req.operationSignal,
+    });
     res.status(201).json({
       success: true,
       data: result,
@@ -61,7 +63,9 @@ export async function deleteComparisonHandler(req, res, next) {
 
 export async function compareComponentHandler(req, res, next) {
   try {
-    const result = await compareComponentDetail(req.body);
+    const result = await compareComponentDetail(req.body, {
+      signal: req.operationSignal,
+    });
     res.json({
       success: true,
       data: result,

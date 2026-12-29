@@ -5,9 +5,16 @@ import { MemoryRouter } from 'react-router-dom';
 import OrgComparisonPage from './OrgComparisonPage';
 import { useAppContext } from '../../context/AppContext';
 import comparisonService from '../../services/comparisonService';
+import metadataService from '../../services/metadataService';
 
 vi.mock('../../context/AppContext', () => ({
   useAppContext: vi.fn(),
+}));
+
+vi.mock('../../services/metadataService', () => ({
+  default: {
+    getMetadataComponents: vi.fn(),
+  },
 }));
 
 vi.mock('../../services/comparisonService', () => ({
@@ -301,5 +308,80 @@ describe('OrgComparisonPage', () => {
     const rowAddBtns = screen.getAllByRole('button', { name: /^Add$/i });
     await user.click(rowAddBtns[1]);
     expect(addPackageComponentsMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('requires selecting an Object in two-step flow before comparing CustomField metadata', async () => {
+    const user = userEvent.setup();
+    metadataService.getMetadataComponents.mockResolvedValue({
+      success: true,
+      data: {
+        components: [{ fullName: 'Account' }, { fullName: 'Invoice__c' }],
+      },
+    });
+    comparisonService.runComparison.mockResolvedValue({
+      success: true,
+      data: {
+        ...MOCK_COMPARISON_RESULT,
+        warnings: [],
+        items: [
+          {
+            id: 'cf-1',
+            metadataType: 'CustomField',
+            fullName: 'Account.Tier__c',
+            changeType: 'Added',
+            comparisonBasis: 'presence',
+            sourceExists: true,
+            targetExists: false,
+            source: { fullName: 'Account.Tier__c', status: 'Custom Field' },
+            target: null,
+            changeSummary: 'New in source org; missing in target org',
+          },
+        ],
+        summary: {
+          totalCompared: 1,
+          totalDifferences: 1,
+          added: 1,
+          modified: 0,
+          deleted: 0,
+          unchanged: 0,
+        },
+      },
+    });
+
+    renderPage();
+
+    const scopeSelect = document.getElementById('comparison-scope-type');
+    await user.selectOptions(scopeSelect, 'CustomField');
+
+    await waitFor(() => {
+      expect(screen.getByText(/Two-Step CustomField Comparison/i)).toBeInTheDocument();
+      expect(metadataService.getMetadataComponents).toHaveBeenCalledWith(
+        'org-1',
+        'CustomObject',
+        { refresh: false }
+      );
+    });
+
+    // Compare button stays disabled until object is chosen
+    const compareBtn = screen.getByRole('button', { name: /^Compare$/i });
+    expect(compareBtn).toBeDisabled();
+
+    const objSelect = document.getElementById('comparison-object-select');
+    await user.selectOptions(objSelect, 'Account');
+    expect(compareBtn).toBeEnabled();
+
+    await user.click(compareBtn);
+
+    await waitFor(() => {
+      expect(comparisonService.runComparison).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceOrgId: 'org-1',
+          targetOrgId: 'org-2',
+          metadataTypes: ['CustomField'],
+          objectName: 'Account',
+        })
+      );
+      expect(screen.getByText('Account.Tier__c')).toBeInTheDocument();
+    });
   });
 });

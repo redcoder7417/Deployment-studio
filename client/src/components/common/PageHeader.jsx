@@ -5,24 +5,25 @@ export default function PageHeader({
   actions,
 }) {
   return (
-    <div className="mb-5 flex flex-col gap-3 border-b border-[#E2E8F0] pb-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="mb-6 flex flex-col gap-3 border-b border-[#C3C6D7]/55 pb-5 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
-        <div className="flex items-center gap-2.5">
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="font-headline text-[26px] leading-tight font-bold tracking-tight text-[#191B23]">
             {title}
           </h1>
           {badge && (
-            <span className="inline-flex items-center rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#0F766E]/25 bg-[#CCFBF1]/80 px-3 py-0.5 text-[11px] font-semibold text-[#115E59] backdrop-blur-sm">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#0F766E]" aria-hidden="true" />
               {badge}
             </span>
           )}
         </div>
         {description && (
-          <p className="mt-1 text-sm text-slate-600">{description}</p>
+          <p className="mt-1 text-sm text-[#434655]">{description}</p>
         )}
       </div>
       {actions && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
           {actions}
         </div>
       )}

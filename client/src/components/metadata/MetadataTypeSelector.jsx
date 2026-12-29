@@ -31,15 +31,16 @@ export default function MetadataTypeSelector({
 
   return (
     <div className="space-y-2.5">
-      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
         <div
           role="tablist"
           aria-label="Core metadata categories"
-          className="flex flex-wrap gap-1.5"
+          className="inline-flex flex-wrap items-center gap-1.5 rounded-[14px] border border-[#C3C6D7]/60 bg-[#F3F3FE]/85 p-1.5 backdrop-blur-md"
         >
           {visibleTabs.map((typeItem) => {
             const isSelected = selectedType === typeItem.name;
-            const isSupported = typeItem.supported !== false;
+            const isSupported =
+              typeItem.name === 'CustomField' ? true : typeItem.supported !== false;
             const count = countsByType[typeItem.name];
 
             return (
@@ -55,12 +56,12 @@ export default function MetadataTypeSelector({
                     : `${typeItem.label} (${typeItem.name})`
                 }
                 onClick={() => onSelectType(typeItem.name)}
-                className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-[38px] items-center gap-2 rounded-[10px] px-3.5 py-1.5 text-xs font-semibold transition-all duration-150 active:scale-95 ${
                   !isSupported
-                    ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400'
+                    ? 'cursor-not-allowed text-[#737686]/60 opacity-60'
                     : isSelected
-                      ? 'border-[#2563EB] bg-[#2563EB] text-white'
-                      : 'border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50'
+                      ? 'bg-[#004AC6] text-white shadow-md shadow-[#2563EB]/30 ring-1 ring-[#2563EB]/40'
+                      : 'text-[#434655] hover:bg-white/80 hover:text-[#191B23]'
                 }`}
               >
                 <span>{typeItem.label}</span>

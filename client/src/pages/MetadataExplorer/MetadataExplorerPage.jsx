@@ -11,6 +11,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
+import { isCancelledError } from '../../services/api';
 import metadataService from '../../services/metadataService';
 import { getPresetDateRange, matchesDateRange } from '../../utils/dateFilter';
 import PageHeader from '../../components/common/PageHeader';
@@ -25,6 +26,7 @@ import ComponentAvailabilityModal from '../../components/metadata/ComponentAvail
 import MetadataSyncHistoryModal from '../../components/metadata/MetadataSyncHistoryModal';
 
 const POLL_INTERVAL_MS = 1200;
+const FALLBACK_TRACKED_RUNNER = async (_meta, task) => task({});
 
 export default function MetadataExplorerPage() {
   const navigate = useNavigate();
@@ -33,7 +35,12 @@ export default function MetadataExplorerPage() {
     orgsLoading,
     backendConnected,
     addPackageComponents,
+    runTrackedOperation,
+    registerOperation,
   } = useAppContext();
+
+  const executeTracked = runTrackedOperation || FALLBACK_TRACKED_RUNNER;
+  const selectedObjectRef = useRef('');
 
   const connectedOrgs = useMemo(
     () =>
@@ -54,10 +61,17 @@ export default function MetadataExplorerPage() {
   const [inventory, setInventory] = useState(null);
   const [countsByType, setCountsByType] = useState({});
 
+  // Two-step Object -> CustomField state
+  const [objectOptions, setObjectOptions] = useState([]);
+  const [selectedObjectName, setSelectedObjectName] = useState('');
+  const [objectSearchQuery, setObjectSearchQuery] = useState('');
+  const [objectsLoading, setObjectsLoading] = useState(false);
+
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
   const [selectedFullNames, setSelectedFullNames] = useState([]);
+  const retrieveOpHandleRef = useRef(null);
 
   // Component details & XML viewer state
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -91,13 +105,118 @@ export default function MetadataExplorerPage() {
       setSelectedOrgId('');
       setInventory(null);
       setMetadataTypes([]);
+      setObjectOptions([]);
+      setSelectedObjectName('');
       return;
     }
     const stillValid = connectedOrgs.some((o) => o.id === selectedOrgId);
     if (!stillValid) {
       setSelectedOrgId(connectedOrgs[0].id);
+      setObjectOptions([]);
+      setSelectedObjectName('');
     }
   }, [connectedOrgs, selectedOrgId]);
+
+  const loadObjectsForFieldStep = useCallback(
+    async (orgId, { refresh = false } = {}) => {
+      if (!orgId) return [];
+      setObjectsLoading(true);
+      setErrorMessage('');
+
+      try {
+        const objectsList = await executeTracked(
+          {
+            title: 'Step 1: Fetching Salesforce Objects',
+            stage: 'Retrieving Custom & Standard Objects before loading fields...',
+          },
+          async () => {
+            const [typesRes, objectsRes] = await Promise.all([
+              metadataService.getMetadataTypes(orgId, { refresh }),
+              metadataService.getMetadataComponents(orgId, 'CustomObject', {
+                refresh,
+                refreshMode: 'full',
+                includeDeleted: false,
+              }),
+            ]);
+
+            if (!isMountedRef.current) return [];
+            setMetadataTypes(typesRes.data || []);
+            const objs = (objectsRes.data?.components || [])
+              .map((c) => c.fullName)
+              .filter(Boolean)
+              .sort((a, b) => a.localeCompare(b));
+            setObjectOptions(objs);
+            setCountsByType((prev) => ({
+              ...prev,
+              CustomObject: objs.length,
+            }));
+            return objs;
+          }
+        );
+        return objectsList;
+      } catch (error) {
+        if (!isMountedRef.current) return [];
+        if (isCancelledError(error)) {
+          setErrorMessage('Object retrieval terminated by user.');
+        } else {
+          setErrorMessage(
+            error.message || 'Failed to retrieve Salesforce objects.'
+          );
+        }
+        return [];
+      } finally {
+        if (isMountedRef.current) {
+          setObjectsLoading(false);
+        }
+      }
+    },
+    [executeTracked]
+  );
+
+  const loadObjectFields = useCallback(
+    async (orgId, objectName, { refresh = false, withDeleted = false } = {}) => {
+      if (!orgId || !objectName) return;
+      setIsLoading(true);
+      setErrorMessage('');
+      setSelectedFullNames([]);
+
+      try {
+        await executeTracked(
+          {
+            title: `Step 2: Fetching Fields for ${objectName}`,
+            stage: `Describing fields on ${objectName} via Salesforce API...`,
+          },
+          async () => {
+            const res = await metadataService.getObjectFields(orgId, objectName, {
+              refresh,
+              includeDeleted: withDeleted,
+            });
+            if (!isMountedRef.current) return;
+            setInventory(res.data || null);
+            setCountsByType((prev) => ({
+              ...prev,
+              CustomField: res.data?.count ?? 0,
+            }));
+          }
+        );
+      } catch (error) {
+        if (!isMountedRef.current) return;
+        setInventory(null);
+        if (isCancelledError(error)) {
+          setErrorMessage('Field retrieval terminated by user.');
+        } else {
+          setErrorMessage(
+            error.message || `Failed to retrieve fields for ${objectName}.`
+          );
+        }
+      } finally {
+        if (isMountedRef.current) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [executeTracked]
+  );
 
   const loadExplorerData = useCallback(
     async (
@@ -107,41 +226,70 @@ export default function MetadataExplorerPage() {
     ) => {
       if (!orgId || !typeName) return;
 
+      if (typeName === 'CustomField') {
+        setInventory(null);
+        setSelectedFullNames([]);
+        const currentObj = selectedObjectRef.current;
+        if (currentObj) {
+          await loadObjectFields(orgId, currentObj, {
+            refresh,
+            withDeleted,
+          });
+          return;
+        }
+        await loadObjectsForFieldStep(orgId, { refresh });
+        return;
+      }
+
       setIsLoading(true);
       setErrorMessage('');
       setSelectedFullNames([]);
 
       try {
-        const [typesRes, componentsRes] = await Promise.all([
-          metadataService.getMetadataTypes(orgId, { refresh }),
-          metadataService.getMetadataComponents(orgId, typeName, {
-            refresh,
-            refreshMode,
-            includeDeleted: withDeleted,
-          }),
-        ]);
+        await executeTracked(
+          {
+            title: `Loading ${typeName}`,
+            stage: refresh
+              ? `Refreshing ${typeName} inventory from Salesforce...`
+              : `Loading ${typeName} metadata inventory...`,
+          },
+          async () => {
+            const [typesRes, componentsRes] = await Promise.all([
+              metadataService.getMetadataTypes(orgId, { refresh }),
+              metadataService.getMetadataComponents(orgId, typeName, {
+                refresh,
+                refreshMode,
+                includeDeleted: withDeleted,
+              }),
+            ]);
 
-        if (!isMountedRef.current) return;
+            if (!isMountedRef.current) return;
 
-        setMetadataTypes(typesRes.data || []);
-        setInventory(componentsRes.data || null);
-        setCountsByType((prev) => ({
-          ...prev,
-          [typeName]: componentsRes.data?.count ?? 0,
-        }));
+            setMetadataTypes(typesRes.data || []);
+            setInventory(componentsRes.data || null);
+            setCountsByType((prev) => ({
+              ...prev,
+              [typeName]: componentsRes.data?.count ?? 0,
+            }));
+          }
+        );
       } catch (error) {
         if (!isMountedRef.current) return;
         setInventory(null);
-        setErrorMessage(
-          error.message || 'Failed to retrieve metadata from Salesforce.'
-        );
+        if (isCancelledError(error)) {
+          setErrorMessage('Metadata loading terminated by user.');
+        } else {
+          setErrorMessage(
+            error.message || 'Failed to retrieve metadata from Salesforce.'
+          );
+        }
       } finally {
         if (isMountedRef.current) {
           setIsLoading(false);
         }
       }
     },
-    []
+    [executeTracked, loadObjectFields, loadObjectsForFieldStep]
   );
 
   useEffect(() => {
@@ -267,6 +415,10 @@ export default function MetadataExplorerPage() {
 
         const job = statusRes.data;
         setRetrievalJob(job);
+        retrieveOpHandleRef.current?.updateStage?.(
+          job.currentStep || 'Waiting for Salesforce...',
+          `${fullNamesCountRef.current || 1} component(s)`
+        );
 
         const isTerminal =
           job.status === 'Completed' ||
@@ -282,6 +434,8 @@ export default function MetadataExplorerPage() {
         }
 
         setRetrievingFullName(null);
+        retrieveOpHandleRef.current?.complete?.();
+        retrieveOpHandleRef.current = null;
 
         if (Array.isArray(job.components) && job.components.length > 0) {
           const retrievedMap = new Map(
@@ -316,6 +470,8 @@ export default function MetadataExplorerPage() {
       } catch (error) {
         if (!isMountedRef.current) return;
         setRetrievingFullName(null);
+        retrieveOpHandleRef.current?.complete?.();
+        retrieveOpHandleRef.current = null;
         setRetrievalJob((prev) =>
           prev
             ? {
@@ -331,6 +487,8 @@ export default function MetadataExplorerPage() {
     [inventory?.source, selectedOrg?.name]
   );
 
+  const fullNamesCountRef = useRef(0);
+
   const handleRetrieveXml = async (fullNames, focusFullName = null) => {
     if (!selectedOrgId || !fullNames || fullNames.length === 0) return;
 
@@ -340,13 +498,51 @@ export default function MetadataExplorerPage() {
 
     setErrorMessage('');
     setRetrievingFullName(focusFullName || fullNames[0]);
+    fullNamesCountRef.current = fullNames.length;
+
+    const opHandle = registerOperation
+      ? registerOperation({
+          title: `Retrieving ${selectedType} XML`,
+          stage: 'Submitting retrieve request to Salesforce...',
+          detail: `${fullNames.length} component(s)`,
+          onTerminate: () => {
+            if (pollTimerRef.current) {
+              clearTimeout(pollTimerRef.current);
+              pollTimerRef.current = null;
+            }
+            if (isMountedRef.current) {
+              setRetrievingFullName(null);
+              setRetrievalJob((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      status: 'Cancelled',
+                      currentStep: 'Cancelled',
+                      error: 'Retrieval terminated by user.',
+                    }
+                  : null
+              );
+            }
+          },
+        })
+      : null;
+    retrieveOpHandleRef.current = opHandle;
 
     try {
-      const startRes = await metadataService.retrieveMetadata(selectedOrgId, {
-        metadataType: selectedType,
-        fullNames,
-        async: true,
-      });
+      const reqOpts = opHandle
+        ? { signal: opHandle.signal, operationId: opHandle.operationId }
+        : undefined;
+      const startRes = reqOpts
+        ? await metadataService.retrieveMetadata(
+            selectedOrgId,
+            { metadataType: selectedType, fullNames, async: true },
+            reqOpts
+          )
+        : await metadataService.retrieveMetadata(selectedOrgId, {
+            metadataType: selectedType,
+            fullNames,
+            async: true,
+          });
 
       if (!isMountedRef.current) return;
 
@@ -358,24 +554,48 @@ export default function MetadataExplorerPage() {
         job.status === 'Completed with Warnings'
       ) {
         setRetrievingFullName(null);
+        opHandle?.complete?.();
+        retrieveOpHandleRef.current = null;
         return;
       }
 
+      opHandle?.updateStage?.(job.currentStep || 'Waiting for Salesforce...');
       pollTimerRef.current = setTimeout(() => {
         pollJobUntilDone(selectedOrgId, job.jobId, focusFullName);
       }, 600);
     } catch (error) {
       if (!isMountedRef.current) return;
       setRetrievingFullName(null);
-      setRetrievalJob({
-        jobId: 'error',
-        status: 'Failed',
-        currentStep: 'Failed',
-        error: error.message || 'Failed to initiate metadata XML retrieval.',
-        warnings: [],
-      });
+      opHandle?.complete?.();
+      retrieveOpHandleRef.current = null;
+      if (isCancelledError(error)) {
+        setRetrievalJob((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: 'Cancelled',
+                currentStep: 'Cancelled',
+                error: 'Retrieval terminated by user.',
+              }
+            : null
+        );
+      } else {
+        setRetrievalJob({
+          jobId: 'error',
+          status: 'Failed',
+          currentStep: 'Failed',
+          error: error.message || 'Failed to initiate metadata XML retrieval.',
+          warnings: [],
+        });
+      }
     }
   };
+
+  const filteredObjectOptions = useMemo(() => {
+    const q = objectSearchQuery.trim().toLowerCase();
+    if (!q) return objectOptions;
+    return objectOptions.filter((name) => name.toLowerCase().includes(q));
+  }, [objectOptions, objectSearchQuery]);
 
   const lastRetrievedDisplay = inventory?.retrievedAt
     ? new Date(inventory.retrievedAt).toLocaleString([], {
@@ -423,10 +643,10 @@ export default function MetadataExplorerPage() {
                     );
                     navigate('/package-builder');
                   }}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="stitch-btn-secondary text-xs"
                 >
                   <PackagePlus
-                    className="h-3.5 w-3.5 text-[#2563EB]"
+                    className="h-4 w-4 text-[#004AC6]"
                     aria-hidden="true"
                   />
                   Add to Package ({selectedFullNames.length})
@@ -437,10 +657,10 @@ export default function MetadataExplorerPage() {
                     onClick={() =>
                       handleOpenAvailability(selectedComponentObjects)
                     }
-                    className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="stitch-btn-secondary text-xs"
                   >
                     <GitCompareArrows
-                      className="h-3.5 w-3.5 text-[#2563EB]"
+                      className="h-4 w-4 text-[#004AC6]"
                       aria-hidden="true"
                     />
                     Check Availability ({selectedFullNames.length})
@@ -450,9 +670,9 @@ export default function MetadataExplorerPage() {
                   type="button"
                   onClick={() => handleRetrieveXml(selectedFullNames)}
                   disabled={Boolean(retrievingFullName)}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded bg-[#2563EB] px-3 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                  className="stitch-btn-primary text-xs"
                 >
-                  <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <FileCode2 className="h-4 w-4" aria-hidden="true" />
                   Retrieve Selected ({selectedFullNames.length})
                 </button>
               </>
@@ -461,9 +681,9 @@ export default function MetadataExplorerPage() {
               type="button"
               onClick={() => setHistoryModalOpen(true)}
               disabled={!selectedOrgId}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              className="stitch-btn-secondary text-xs"
             >
-              <History className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <History className="h-4 w-4 text-[#434655]" aria-hidden="true" />
               Sync History
             </button>
             <button
@@ -477,10 +697,10 @@ export default function MetadataExplorerPage() {
               }
               disabled={isLoading || !selectedOrgId}
               title="Incremental refresh (checks modified records since last sync)"
-              className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              className="stitch-btn-secondary text-xs"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
+                className={`h-4 w-4 text-[#004AC6] ${isLoading ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
               Refresh
@@ -515,7 +735,7 @@ export default function MetadataExplorerPage() {
       ) : (
         <>
           {/* Controls Bar */}
-          <div className="mb-4 space-y-3 rounded border border-[#E2E8F0] bg-white p-3.5">
+          <div className="stitch-glass-panel mb-5 space-y-4 p-4">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
               <div className="md:col-span-5">
                 <FilterDropdown
@@ -526,6 +746,9 @@ export default function MetadataExplorerPage() {
                     setSelectedOrgId(val);
                     setCountsByType({});
                     setRetrievalJob(null);
+                    setSelectedObjectName('');
+                    selectedObjectRef.current = '';
+                    setObjectOptions([]);
                   }}
                   options={orgOptions}
                 />
@@ -654,11 +877,120 @@ export default function MetadataExplorerPage() {
                 onSelectType={(typeName) => {
                   setSelectedType(typeName);
                   setSearchQuery('');
+                  if (typeName === 'CustomField') {
+                    setSelectedObjectName('');
+                    selectedObjectRef.current = '';
+                    setInventory(null);
+                  }
                 }}
                 countsByType={countsByType}
-                disabled={isLoading}
+                disabled={isLoading || objectsLoading}
               />
             </div>
+
+            {selectedType === 'CustomField' && (
+              <div className="rounded-[16px] border border-[#004AC6]/25 bg-white/85 p-4 shadow-md shadow-[#2563EB]/10 backdrop-blur-xl">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-headline text-[13px] font-semibold text-[#191B23]">
+                      Two-Step CustomField Loading (Step 1: Objects → Step 2: Fields)
+                    </div>
+                    <p className="text-xs text-[#434655]">
+                      Step 1: Objects loaded ({objectOptions.length} SObjects cached). Step 2: Select an object to fetch its fields.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => loadObjectsForFieldStep(selectedOrgId, { refresh: true })}
+                    disabled={objectsLoading || !selectedOrgId}
+                    className="stitch-btn-secondary min-h-[38px] text-xs"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 text-[#004AC6] ${objectsLoading ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    {objectsLoading ? 'Fetching Objects...' : 'Refresh Objects'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
+                  <div className="md:col-span-4">
+                    <label
+                      htmlFor="explorer-object-search"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#434655]"
+                    >
+                      Filter Objects
+                    </label>
+                    <input
+                      id="explorer-object-search"
+                      type="text"
+                      value={objectSearchQuery}
+                      onChange={(e) => setObjectSearchQuery(e.target.value)}
+                      placeholder="Type object name (e.g. Account, Invoice__c)..."
+                      className="h-11 w-full rounded-[12px] border border-[#C3C6D7]/70 bg-[#F3F3FE]/85 px-3.5 text-xs text-[#191B23] focus:border-[#004AC6] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none"
+                    />
+                  </div>
+                  <div className="md:col-span-5">
+                    <label
+                      htmlFor="explorer-object-select"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#434655]"
+                    >
+                      Select Salesforce Object
+                    </label>
+                    <select
+                      id="explorer-object-select"
+                      aria-label="Select Salesforce Object"
+                      value={selectedObjectName}
+                      onChange={(e) => {
+                        const nextObj = e.target.value;
+                        selectedObjectRef.current = nextObj;
+                        setSelectedObjectName(nextObj);
+                        if (nextObj) {
+                          loadObjectFields(selectedOrgId, nextObj, {
+                            refresh: false,
+                            withDeleted: includeDeleted,
+                          });
+                        } else {
+                          setInventory(null);
+                        }
+                      }}
+                      disabled={objectsLoading}
+                      className="h-11 w-full rounded-[12px] border border-[#C3C6D7]/70 bg-[#F3F3FE]/85 px-3.5 text-xs text-[#191B23] focus:border-[#004AC6] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none"
+                    >
+                      <option value="">
+                        {objectsLoading
+                          ? 'Loading objects...'
+                          : `-- Choose an object (${filteredObjectOptions.length} shown) --`}
+                      </option>
+                      {filteredObjectOptions.map((objName) => (
+                        <option key={objName} value={objName}>
+                          {objName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="md:col-span-3">
+                    <button
+                      type="button"
+                      disabled={!selectedObjectName || isLoading || objectsLoading}
+                      onClick={() =>
+                        loadObjectFields(selectedOrgId, selectedObjectName, {
+                          refresh: true,
+                          withDeleted: includeDeleted,
+                        })
+                      }
+                      className="stitch-btn-primary w-full min-h-[44px] text-xs"
+                    >
+                      <RefreshCw
+                        className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      Fetch Object Fields
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2.5 text-xs text-slate-500">
               <div>
@@ -757,7 +1089,13 @@ export default function MetadataExplorerPage() {
             </div>
           )}
 
-          {!errorMessage && (
+          {!errorMessage && selectedType === 'CustomField' && !selectedObjectName && !isLoading ? (
+            <EmptyState
+              icon={Building2}
+              title="Select a Salesforce object first"
+              description="Step 1 loaded your organization's objects. Choose an object from the dropdown above to fetch its Custom & Standard Fields."
+            />
+          ) : !errorMessage ? (
             <MetadataTable
               components={filteredComponents}
               isLoading={isLoading}
@@ -770,7 +1108,7 @@ export default function MetadataExplorerPage() {
               }
               retrievingFullName={retrievingFullName}
             />
-          )}
+          ) : null}
 
           <MetadataDetailsPanel
             isOpen={detailsOpen}

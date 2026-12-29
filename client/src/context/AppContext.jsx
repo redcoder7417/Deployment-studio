@@ -3,8 +3,15 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react';
+import {
+  cancelServerOperation,
+  createOperationId,
+  getCurrentOperationContext,
+  setCurrentOperationContext,
+} from '../services/api';
 import organizationService from '../services/organizationService';
 import deploymentService from '../services/deploymentService';
 
@@ -24,6 +31,8 @@ export function AppProvider({ children }) {
   const [aiAgentRequest, setAiAgentRequest] = useState(null);
   const [globalSearch, setGlobalSearch] = useState('');
   const [activeEnvironment, setActiveEnvironment] = useState('Local Workspace');
+  const [activeOperations, setActiveOperations] = useState([]);
+  const operationControllersRef = useRef(new Map());
 
   const [packageDraft, setPackageDraft] = useState({
     packageId: null,
@@ -177,30 +186,199 @@ export function AppProvider({ children }) {
     fetchOrganizations();
   }, [fetchOrganizations]);
 
+  const updateOperation = useCallback((operationId, patch) => {
+    setActiveOperations((prev) =>
+      prev.map((op) =>
+        op.operationId === operationId ? { ...op, ...patch } : op
+      )
+    );
+  }, []);
+
+  const unregisterOperation = useCallback((operationId) => {
+    operationControllersRef.current.delete(operationId);
+    setActiveOperations((prev) =>
+      prev.filter((op) => op.operationId !== operationId)
+    );
+  }, []);
+
+  const registerOperation = useCallback(
+    ({
+      operationId = null,
+      title = 'Processing Operation',
+      stage = 'Communicating with Salesforce...',
+      detail = '',
+      cancellable = true,
+      onTerminate = null,
+    } = {}) => {
+      const id = operationId || createOperationId('op');
+      const controller = new AbortController();
+      operationControllersRef.current.set(id, { controller, onTerminate });
+
+      setActiveOperations((prev) => [
+        ...prev.filter((op) => op.operationId !== id),
+        {
+          operationId: id,
+          title,
+          stage,
+          detail,
+          cancellable,
+          startedAtMs: Date.now(),
+          terminating: false,
+        },
+      ]);
+
+      return {
+        operationId: id,
+        signal: controller.signal,
+        updateStage: (nextStage, nextDetail) => {
+          updateOperation(id, {
+            ...(nextStage !== undefined ? { stage: nextStage } : {}),
+            ...(nextDetail !== undefined ? { detail: nextDetail } : {}),
+          });
+        },
+        complete: () => unregisterOperation(id),
+      };
+    },
+    [unregisterOperation, updateOperation]
+  );
+
+  const terminateOperation = useCallback(
+    async (operationId, reason = 'Process terminated by user.') => {
+      updateOperation(operationId, {
+        terminating: true,
+        stage: 'Terminating process...',
+      });
+
+      const entry = operationControllersRef.current.get(operationId);
+      if (entry?.controller && !entry.controller.signal.aborted) {
+        entry.controller.abort(new Error(reason));
+      }
+
+      if (typeof entry?.onTerminate === 'function') {
+        try {
+          await entry.onTerminate(reason);
+        } catch {
+          // Best-effort custom cleanup
+        }
+      }
+
+      try {
+        await cancelServerOperation(operationId, reason);
+      } catch {
+        // Backend operation may already have completed or disconnected
+      }
+
+      unregisterOperation(operationId);
+    },
+    [unregisterOperation, updateOperation]
+  );
+
+  const runTrackedOperation = useCallback(
+    async (
+      {
+        title = 'Processing Operation',
+        stage = 'Communicating with Salesforce...',
+        detail = '',
+        cancellable = true,
+        onTerminate = null,
+        showModal = true,
+      } = {},
+      taskFn
+    ) => {
+      if (!showModal) {
+        return taskFn({
+          operationId: null,
+          signal: undefined,
+          updateStage: () => {},
+        });
+      }
+
+      const handle = registerOperation({
+        title,
+        stage,
+        detail,
+        cancellable,
+        onTerminate,
+      });
+
+      const prevCtx = getCurrentOperationContext();
+      setCurrentOperationContext({
+        operationId: handle.operationId,
+        signal: handle.signal,
+      });
+
+      try {
+        return await taskFn({
+          operationId: handle.operationId,
+          signal: handle.signal,
+          updateStage: handle.updateStage,
+        });
+      } finally {
+        setCurrentOperationContext(prevCtx);
+        handle.complete();
+      }
+    },
+    [registerOperation]
+  );
+
   const initOAuthConnection = async (payload) => {
     return organizationService.initOAuth(payload);
   };
 
   const connectWithToken = async (payload) => {
-    const data = await organizationService.connectWithToken(payload);
-    setOrganizations((prev) => [data.organization, ...prev]);
-    return data.organization;
+    return runTrackedOperation(
+      {
+        title: 'Connecting Salesforce Org',
+        stage: 'Verifying access token and retrieving org identity...',
+        detail: payload?.instanceUrl || '',
+      },
+      async ({ signal, operationId }) => {
+        const data = await organizationService.connectWithToken(payload, {
+          signal,
+          operationId,
+        });
+        setOrganizations((prev) => [data.organization, ...prev]);
+        return data.organization;
+      }
+    );
   };
 
   const connectWithSfdx = async (payload) => {
-    const data = await organizationService.connectWithSfdx(payload);
-    setOrganizations((prev) => [data.organization, ...prev]);
-    return data.organization;
+    return runTrackedOperation(
+      {
+        title: 'Connecting via SFDX Auth URL',
+        stage: 'Exchanging refresh token and verifying Salesforce org...',
+      },
+      async ({ signal, operationId }) => {
+        const data = await organizationService.connectWithSfdx(payload, {
+          signal,
+          operationId,
+        });
+        setOrganizations((prev) => [data.organization, ...prev]);
+        return data.organization;
+      }
+    );
   };
 
   const testOrganizationConnection = async (orgId) => {
-    const data = await organizationService.testConnection(orgId);
-    if (data.organization) {
-      setOrganizations((prev) =>
-        prev.map((org) => (org.id === orgId ? data.organization : org))
-      );
-    }
-    return data;
+    return runTrackedOperation(
+      {
+        title: 'Testing Salesforce Connection',
+        stage: 'Validating OAuth credentials against Salesforce API...',
+      },
+      async ({ signal, operationId }) => {
+        const data = await organizationService.testConnection(orgId, {
+          signal,
+          operationId,
+        });
+        if (data.organization) {
+          setOrganizations((prev) =>
+            prev.map((org) => (org.id === orgId ? data.organization : org))
+          );
+        }
+        return data;
+      }
+    );
   };
 
   const disconnectOrganization = async (orgId) => {
@@ -267,6 +445,12 @@ export function AppProvider({ children }) {
         testOrganizationConnection,
         disconnectOrganization,
         removeOrganization,
+        activeOperations,
+        registerOperation,
+        updateOperation,
+        unregisterOperation,
+        terminateOperation,
+        runTrackedOperation,
         packageDraft,
         addPackageComponents,
         removePackageComponent,

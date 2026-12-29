@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import env from './config/env.js';
 import apiRoutes from './routes/index.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { attachOperationSignal } from './utils/operationRegistry.js';
 
 const app = express();
 
@@ -29,12 +30,12 @@ app.use(
       }
     },
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Operation-Id'],
   })
 );
 app.use(express.json({ limit: '1mb' }));
 
-app.use('/api', apiRoutes);
+app.use('/api', attachOperationSignal, apiRoutes);
 
 // Serve built React frontend in standalone / desktop mode
 const clientIndexPath = path.join(env.clientDistPath, 'index.html');

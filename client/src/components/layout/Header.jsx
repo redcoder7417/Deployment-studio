@@ -128,14 +128,14 @@ export default function Header({ onOpenMobileNav }) {
   };
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#E2E8F0] bg-white px-4 sm:px-6">
+    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-[#C3C6D7]/60 bg-white/70 px-4 backdrop-blur-xl sm:px-6">
       {/* Left: Mobile Menu + Breadcrumb + Page Title */}
       <div className="flex min-w-0 items-center gap-3">
         <button
           type="button"
           onClick={onOpenMobileNav}
           aria-label="Open navigation menu"
-          className="rounded border border-[#E2E8F0] p-1.5 text-slate-600 hover:bg-slate-50 lg:hidden"
+          className="rounded-[12px] border border-[#C3C6D7]/60 bg-white/80 p-2 text-[#434655] hover:bg-[#F3F3FE] lg:hidden"
         >
           <Menu className="h-4 w-4" />
         </button>
@@ -143,17 +143,17 @@ export default function Header({ onOpenMobileNav }) {
         <div className="min-w-0">
           <nav
             aria-label="Breadcrumb"
-            className="hidden items-center gap-1 text-[11px] text-slate-500 sm:flex"
+            className="hidden items-center gap-1 text-[11px] text-[#434655] sm:flex"
           >
             {routeMeta.breadcrumb.map((crumb, idx) => (
               <span key={crumb} className="flex items-center gap-1">
                 {idx > 0 && (
-                  <ChevronRight className="h-3 w-3 text-slate-400" aria-hidden="true" />
+                  <ChevronRight className="h-3 w-3 text-[#737686]" aria-hidden="true" />
                 )}
                 <span
                   className={
                     idx === routeMeta.breadcrumb.length - 1
-                      ? 'font-medium text-slate-700'
+                      ? 'font-semibold text-[#191B23]'
                       : ''
                   }
                 >
@@ -162,7 +162,7 @@ export default function Header({ onOpenMobileNav }) {
               </span>
             ))}
           </nav>
-          <div className="truncate text-sm font-semibold text-slate-900">
+          <div className="font-headline truncate text-[16px] font-bold text-[#191B23]">
             {routeMeta.pageTitle}
           </div>
         </div>
@@ -171,9 +171,9 @@ export default function Header({ onOpenMobileNav }) {
       {/* Right: Global Search + Environment + Notifications + Help + Profile */}
       <div className="flex items-center gap-2 sm:gap-2.5">
         {/* Global Search */}
-        <div ref={searchRef} className="relative hidden md:block md:w-64 lg:w-72">
+        <div ref={searchRef} className="relative hidden md:block md:w-60 lg:w-72">
           <Search
-            className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#434655]"
             aria-hidden="true"
           />
           <input
@@ -186,11 +186,11 @@ export default function Header({ onOpenMobileNav }) {
             }}
             placeholder="Search orgs, metadata, jobs..."
             aria-label="Global search"
-            className="h-8 w-full rounded border border-[#E2E8F0] bg-[#F5F6F8] pr-3 pl-8 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#2563EB] focus:bg-white focus:ring-1 focus:ring-[#2563EB] focus:outline-none"
+            className="h-10 w-full rounded-[12px] border border-[#C3C6D7]/60 bg-[#F3F3FE]/85 pr-3 pl-9 text-xs text-[#191B23] placeholder:text-[#434655]/80 focus:border-[#004AC6] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none"
           />
 
           {openMenu === 'search' && globalSearch.trim().length > 0 && (
-            <div className="absolute right-0 left-0 z-30 mt-1.5 rounded border border-[#E2E8F0] bg-white shadow-md">
+            <div className="absolute right-0 left-0 z-30 mt-2 overflow-hidden rounded-[16px] border border-[#C3C6D7]/60 bg-white/95 shadow-xl backdrop-blur-xl">
               <div className="border-b border-[#E2E8F0] bg-slate-50 px-3 py-1.5 text-[11px] font-medium text-slate-500">
                 Quick Search (Demo Data)
               </div>
@@ -240,18 +240,18 @@ export default function Header({ onOpenMobileNav }) {
             }
             aria-label="Active workspace environment"
             aria-expanded={openMenu === 'env'}
-            className="flex h-8 items-center gap-1.5 rounded border border-[#E2E8F0] bg-slate-50 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            className="inline-flex h-10 items-center gap-2 rounded-full border border-[#0F766E]/25 bg-[#CCFBF1]/70 px-3.5 text-xs font-semibold text-[#115E59] transition-colors hover:bg-[#CCFBF1]"
           >
             <span
-              className="h-2 w-2 rounded-full bg-amber-500"
+              className="h-2 w-2 rounded-full bg-[#0F766E]"
               aria-hidden="true"
             />
             <span className="hidden sm:inline">{activeEnvironment}</span>
-            <ChevronDown className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+            <ChevronDown className="h-3.5 w-3.5 text-[#115E59]/70" aria-hidden="true" />
           </button>
 
           {openMenu === 'env' && (
-            <div className="absolute right-0 z-30 mt-1.5 w-60 rounded border border-[#E2E8F0] bg-white p-1.5 shadow-md">
+            <div className="absolute right-0 z-30 mt-2 w-60 rounded-[16px] border border-[#C3C6D7]/60 bg-white/95 p-2 shadow-xl backdrop-blur-xl">
               <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 Workspace Context
               </div>
@@ -291,17 +291,17 @@ export default function Header({ onOpenMobileNav }) {
             }
             aria-label="Notifications"
             aria-expanded={openMenu === 'notifications'}
-            className="relative flex h-8 w-8 items-center justify-center rounded border border-[#E2E8F0] bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+            className="relative flex h-10 w-10 items-center justify-center rounded-[12px] border border-[#C3C6D7]/60 bg-white/80 text-[#434655] backdrop-blur-md transition-colors hover:bg-[#F3F3FE] hover:text-[#191B23]"
           >
             <Bell className="h-4 w-4" aria-hidden="true" />
             <span
-              className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[#2563EB]"
+              className="absolute top-2 right-2 h-2 w-2 rounded-full bg-[#2563EB]"
               aria-hidden="true"
             />
           </button>
 
           {openMenu === 'notifications' && (
-            <div className="absolute right-0 z-30 mt-1.5 w-80 rounded border border-[#E2E8F0] bg-white shadow-md">
+            <div className="absolute right-0 z-30 mt-2 w-80 overflow-hidden rounded-[16px] border border-[#C3C6D7]/60 bg-white/95 shadow-xl backdrop-blur-xl">
               <div className="flex items-center justify-between border-b border-[#E2E8F0] px-3.5 py-2.5">
                 <span className="text-xs font-semibold text-slate-800">
                   Notifications
@@ -337,14 +337,14 @@ export default function Header({ onOpenMobileNav }) {
           onClick={toggleAiAgent}
           aria-label="Toggle AI Agent sidebar"
           aria-expanded={aiAgentOpen}
-          className={`flex h-8 items-center gap-1.5 rounded border px-2.5 text-xs font-medium transition-colors ${
+          className={`inline-flex h-10 items-center gap-2 rounded-[12px] px-4 text-xs font-semibold transition-all duration-150 active:scale-95 ${
             aiAgentOpen
-              ? 'border-[#2563EB] bg-[#2563EB] text-white'
-              : 'border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+              ? 'bg-[#2563EB] text-white shadow-lg shadow-[#2563EB]/35 ring-1 ring-[#2563EB]/50'
+              : 'bg-[#004AC6] text-white shadow-md shadow-[#2563EB]/30 ring-1 ring-[#2563EB]/40 hover:bg-[#2563EB]'
           }`}
         >
-          <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">AI Agent</span>
+          <Bot className="h-4 w-4" aria-hidden="true" />
+          <span className="font-headline hidden sm:inline">AI Agent</span>
         </button>
 
         {/* Help */}
@@ -356,13 +356,13 @@ export default function Header({ onOpenMobileNav }) {
             }
             aria-label="Help and documentation"
             aria-expanded={openMenu === 'help'}
-            className="flex h-8 w-8 items-center justify-center rounded border border-[#E2E8F0] bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+            className="flex h-10 w-10 items-center justify-center rounded-[12px] border border-[#C3C6D7]/60 bg-white/80 text-[#434655] backdrop-blur-md transition-colors hover:bg-[#F3F3FE] hover:text-[#191B23]"
           >
             <HelpCircle className="h-4 w-4" aria-hidden="true" />
           </button>
 
           {openMenu === 'help' && (
-            <div className="absolute right-0 z-30 mt-1.5 w-72 rounded border border-[#E2E8F0] bg-white p-3.5 shadow-md">
+            <div className="absolute right-0 z-30 mt-2 w-72 rounded-[16px] border border-[#C3C6D7]/60 bg-white/95 p-4 shadow-xl backdrop-blur-xl">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
                 <Info className="h-4 w-4 text-[#2563EB]" aria-hidden="true" />
                 Deploy Studio Foundation
@@ -391,17 +391,17 @@ export default function Header({ onOpenMobileNav }) {
             }
             aria-label="User profile menu"
             aria-expanded={openMenu === 'profile'}
-            className="flex h-8 items-center gap-2 rounded border border-[#E2E8F0] bg-white pr-2 pl-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="flex h-10 items-center gap-2 rounded-[12px] border border-[#C3C6D7]/60 bg-white/80 pr-3 pl-2 text-xs font-medium text-[#191B23] backdrop-blur-md transition-colors hover:bg-[#F3F3FE]"
           >
-            <span className="flex h-5 w-5 items-center justify-center rounded bg-[#172B4D] text-[10px] font-semibold text-white">
+            <span className="flex h-6 w-6 items-center justify-center rounded-[8px] bg-[#004AC6] text-[10px] font-semibold text-white shadow-xs shadow-[#2563EB]/30">
               {initials}
             </span>
             <span className="hidden sm:inline">{displayName}</span>
-            <ChevronDown className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+            <ChevronDown className="h-3.5 w-3.5 text-[#737686]" aria-hidden="true" />
           </button>
 
           {openMenu === 'profile' && (
-            <div className="absolute right-0 z-30 mt-1.5 w-60 rounded border border-[#E2E8F0] bg-white shadow-md">
+            <div className="absolute right-0 z-30 mt-2 w-60 overflow-hidden rounded-[16px] border border-[#C3C6D7]/60 bg-white/95 shadow-xl backdrop-blur-xl">
               <div className="border-b border-[#E2E8F0] px-3.5 py-2.5">
                 <div className="text-xs font-semibold text-slate-900">
                   Deploy Studio

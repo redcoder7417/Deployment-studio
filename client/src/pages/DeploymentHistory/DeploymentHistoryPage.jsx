@@ -176,9 +176,9 @@ export default function DeploymentHistoryPage() {
           <button
             type="button"
             onClick={handleExportExcel}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded border border-[#E2E8F0] bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="stitch-btn-secondary text-xs"
           >
-            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+            <FileSpreadsheet className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
             Export Excel Report
           </button>
         }
@@ -231,8 +231,8 @@ export default function DeploymentHistoryPage() {
 
           {/* Trends & Target Org Breakdown */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="rounded border border-[#E2E8F0] bg-white p-4">
-              <h2 className="mb-3 text-sm font-semibold text-slate-900">
+            <div className="stitch-glass-card p-5">
+              <h2 className="font-headline mb-3 text-[15px] font-semibold text-[#191B23]">
                 Daily Execution Trend
               </h2>
               {(analytics?.trends || []).length === 0 ? (
@@ -262,8 +262,8 @@ export default function DeploymentHistoryPage() {
               )}
             </div>
 
-            <div className="rounded border border-[#E2E8F0] bg-white p-4">
-              <h2 className="mb-3 text-sm font-semibold text-slate-900">
+            <div className="stitch-glass-card p-5">
+              <h2 className="font-headline mb-3 text-[15px] font-semibold text-[#191B23]">
                 Target Environment Outcomes
               </h2>
               {(analytics?.targetOrgBreakdown || []).length === 0 ? (

@@ -1,16 +1,19 @@
 import api from './api';
 
-const DEPENDENCY_TIMEOUT = 60000;
+const DEPENDENCY_TIMEOUT = 300000;
 
 const dependencyService = {
-  async analyzeDependencies({
-    packageId = null,
-    sourceOrgId,
-    targetOrgId = null,
-    components = null,
-    retrieveMissingXml = true,
-    useToolingDependencyApi = true,
-  }) {
+  async analyzeDependencies(
+    {
+      packageId = null,
+      sourceOrgId,
+      targetOrgId = null,
+      components = null,
+      retrieveMissingXml = true,
+      useToolingDependencyApi = true,
+    },
+    options = {}
+  ) {
     const response = await api.post(
       '/dependencies/analyze',
       {
@@ -21,7 +24,11 @@ const dependencyService = {
         retrieveMissingXml,
         useToolingDependencyApi,
       },
-      { timeout: DEPENDENCY_TIMEOUT }
+      {
+        timeout: DEPENDENCY_TIMEOUT,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.operationId ? { operationId: options.operationId } : {}),
+      }
     );
     return response.data;
   },
