@@ -119,6 +119,20 @@ test('extractSafeZipArchive extracts valid archives and blocks path traversal', 
     () => extractSafeZipArchive(evilBase64),
     (err) => err.code === 'INVALID_ZIP_ARCHIVE'
   );
+
+  // Phase 2.2: Supports > 200 files under raised default limit & rejects when configured maxFiles is exceeded
+  const largeZip = new JSZip();
+  for (let i = 0; i < 220; i += 1) {
+    largeZip.file(`classes/Cls${i}.cls`, `public class Cls${i} {}`);
+  }
+  const largeBase64 = await largeZip.generateAsync({ type: 'base64' });
+  const largeExtracted = await extractSafeZipArchive(largeBase64);
+  assert.equal(largeExtracted.files.length, 220);
+
+  await assert.rejects(
+    () => extractSafeZipArchive(largeBase64, { maxFiles: 205 }),
+    (err) => err.code === 'INVALID_ZIP_ARCHIVE' && /205/.test(err.message)
+  );
 });
 
 test('metadataApi.client handles describeMetadata, listMetadata, polling, and timeout', async () => {

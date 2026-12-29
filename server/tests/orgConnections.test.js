@@ -12,13 +12,18 @@ import {
   resolveLoginBaseUrl,
   validateSalesforceUrl,
 } from '../src/utils/sfEndpoints.js';
-import { parseSfdxAuthUrl } from '../src/services/salesforceAuthService.js';
+import {
+  parseSfdxAuthUrl,
+  withOrgAuthRetry,
+} from '../src/services/salesforceAuthService.js';
 import {
   createOrganizationRecord,
   deleteOrganizationRecord,
+  findOrganizationByIdRaw,
   listOrganizations,
   sanitizeOrganization,
 } from '../src/services/organizationStore.js';
+import axios from 'axios';
 import app from '../src/app.js';
 
 test('cryptoService encrypts and decrypts secrets using AES-256-GCM', () => {
@@ -165,6 +170,71 @@ test('Express API endpoints handle health, listing, validation, and 404s', async
     assert.equal(notFoundRes.status, 404);
   } finally {
     server.close();
+    env.dataFilePath = origPath;
+    env.encryptionKey = origEncryptionKey;
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 2.3: withOrgAuthRetry keeps org Connected if retried operation fails after token refresh', async (t) => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ds-auth-retry-'));
+  const origPath = env.dataFilePath;
+  const origEncryptionKey = env.encryptionKey;
+  env.dataFilePath = path.join(tempDir, 'orgs.json');
+  env.encryptionKey =
+    env.encryptionKey ||
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+  try {
+    const org = await createOrganizationRecord({
+      name: 'Retry Org',
+      alias: 'retry-org',
+      environmentType: 'Sandbox',
+      username: 'retry@acme.com',
+      organizationId: '00D000000000555',
+      instanceUrl: 'https://acme--sbx.sandbox.my.salesforce.com',
+      loginBaseUrl: 'https://test.salesforce.com',
+      connectionMethod: 'OAuth 2.0 Web Flow',
+      connectionStatus: 'Connected',
+      encryptedAccessToken: encryptSecret('expired-tok'),
+      encryptedRefreshToken: encryptSecret('valid-refresh-tok'),
+    });
+
+    t.mock.method(axios, 'post', async (url) => {
+      if (String(url).includes('/services/oauth2/token')) {
+        return {
+          data: {
+            access_token: 'fresh-tok-123',
+            instance_url: 'https://acme--sbx.sandbox.my.salesforce.com',
+          },
+        };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    });
+
+    let calls = 0;
+    await assert.rejects(
+      () =>
+        withOrgAuthRetry(org.id, async () => {
+          calls += 1;
+          if (calls === 1) {
+            const expiredErr = new Error('Session expired');
+            expiredErr.statusCode = 401;
+            expiredErr.code = 'INVALID_SF_TOKEN';
+            throw expiredErr;
+          }
+          const deployErr = new Error('Apex compilation error during deploy');
+          deployErr.statusCode = 502;
+          deployErr.code = 'SF_SOAP_FAULT';
+          throw deployErr;
+        }),
+      (err) => err.code === 'SF_SOAP_FAULT' && /compilation error/i.test(err.message)
+    );
+
+    const orgAfter = await findOrganizationByIdRaw(org.id);
+    assert.equal(orgAfter.connectionStatus, 'Connected');
+    assert.equal(orgAfter.lastError, null);
+  } finally {
     env.dataFilePath = origPath;
     env.encryptionKey = origEncryptionKey;
     await fs.rm(tempDir, { recursive: true, force: true });

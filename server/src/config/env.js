@@ -49,6 +49,17 @@ const env = {
     Number(process.env.RETRIEVE_MAX_DURATION_MS) || 30 * 60 * 1000,
     1000
   ),
+  retrieveMaxZipFiles: Math.min(
+    Math.max(Number(process.env.RETRIEVE_MAX_ZIP_FILES) || 2000, 1),
+    10000
+  ),
+  retrieveMaxZipBytes: Math.min(
+    Math.max(
+      Number(process.env.RETRIEVE_MAX_ZIP_BYTES) || 75 * 1024 * 1024,
+      1024
+    ),
+    200 * 1024 * 1024
+  ),
   dataFilePath: path.join(dataDir, 'organizations.json'),
   dbFilePath: path.join(dataDir, 'deploy-studio.db'),
 };

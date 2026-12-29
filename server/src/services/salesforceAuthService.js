@@ -428,6 +428,7 @@ export async function withOrgAuthRetry(orgId, operationFn) {
       );
     }
 
+    let refreshedCreds;
     try {
       const clientSecret = decryptSecret(creds.org.encryptedClientSecret);
       const refreshed = await refreshAccessToken({
@@ -447,11 +448,11 @@ export async function withOrgAuthRetry(orgId, operationFn) {
         encryptedAccessToken: encryptSecret(refreshed.accessToken),
       });
 
-      return await operationFn({
+      refreshedCreds = {
         ...creds,
         instanceUrl: refreshed.instanceUrl,
         accessToken: refreshed.accessToken,
-      });
+      };
     } catch (refreshError) {
       await updateOrganizationRecord(creds.org.id, {
         connectionStatus: 'Disconnected',
@@ -465,5 +466,8 @@ export async function withOrgAuthRetry(orgId, operationFn) {
         'RECONNECT_REQUIRED'
       );
     }
+
+    // Run retried operation outside refresh try so deploy/API errors do not mark org Disconnected
+    return await operationFn(refreshedCreds);
   }
 }

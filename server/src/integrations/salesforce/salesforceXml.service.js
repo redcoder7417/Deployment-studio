@@ -1,10 +1,11 @@
 import path from 'node:path';
 import { XMLParser } from 'fast-xml-parser';
 import JSZip from 'jszip';
+import env from '../../config/env.js';
 import { AppError } from '../../utils/AppError.js';
 
-const MAX_ZIP_FILES = 200;
-const MAX_UNCOMPRESSED_BYTES = 15 * 1024 * 1024; // 15 MB
+export const HARD_MAX_ZIP_FILES = 10000;
+export const HARD_MAX_ZIP_BYTES = 200 * 1024 * 1024; // 200 MB safety ceiling
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
@@ -395,8 +396,15 @@ function assertSafeZipEntryPath(entryName) {
 
 /**
  * Safely extracts text files from a base64-encoded Salesforce Metadata retrieve ZIP.
+ * Enforces configurable limits bounded by safe hard ceilings and blocks path traversal.
  */
-export async function extractSafeZipArchive(base64Zip) {
+export async function extractSafeZipArchive(
+  base64Zip,
+  {
+    maxFiles = env.retrieveMaxZipFiles,
+    maxUncompressedBytes = env.retrieveMaxZipBytes,
+  } = {}
+) {
   if (!base64Zip || typeof base64Zip !== 'string') {
     throw new AppError(
       'Salesforce retrieve response did not include a ZIP archive.',
@@ -404,6 +412,18 @@ export async function extractSafeZipArchive(base64Zip) {
       'INVALID_ZIP_ARCHIVE'
     );
   }
+
+  const effectiveMaxFiles = Math.min(
+    Math.max(Number(maxFiles) || env.retrieveMaxZipFiles || 2000, 1),
+    HARD_MAX_ZIP_FILES
+  );
+  const effectiveMaxBytes = Math.min(
+    Math.max(
+      Number(maxUncompressedBytes) || env.retrieveMaxZipBytes || 75 * 1024 * 1024,
+      1024
+    ),
+    HARD_MAX_ZIP_BYTES
+  );
 
   let zip;
   try {
@@ -418,9 +438,9 @@ export async function extractSafeZipArchive(base64Zip) {
   }
 
   const entries = Object.values(zip.files).filter((entry) => !entry.dir);
-  if (entries.length > MAX_ZIP_FILES) {
+  if (entries.length > effectiveMaxFiles) {
     throw new AppError(
-      `Retrieved archive exceeded maximum file limit (${MAX_ZIP_FILES}).`,
+      `Retrieved archive exceeded maximum file limit (${effectiveMaxFiles}).`,
       502,
       'INVALID_ZIP_ARCHIVE'
     );
@@ -435,9 +455,9 @@ export async function extractSafeZipArchive(base64Zip) {
     const contentBuffer = await entry.async('nodebuffer');
     totalBytes += contentBuffer.byteLength;
 
-    if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
+    if (totalBytes > effectiveMaxBytes) {
       throw new AppError(
-        'Retrieved metadata archive exceeded maximum uncompressed size limit.',
+        `Retrieved metadata archive exceeded maximum uncompressed size limit (${effectiveMaxBytes} bytes).`,
         502,
         'INVALID_ZIP_ARCHIVE'
       );
