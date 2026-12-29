@@ -21,15 +21,21 @@ import {
 import app from '../src/app.js';
 
 test('cryptoService encrypts and decrypts secrets using AES-256-GCM', () => {
-  const secret = '00Dxx0000001gER!AQ0AQSampleTokenValue';
-  const encrypted = encryptSecret(secret);
+  const origKey = env.encryptionKey;
+  env.encryptionKey = env.encryptionKey || '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  try {
+    const secret = '00Dxx0000001gER!AQ0AQSampleTokenValue';
+    const encrypted = encryptSecret(secret);
 
-  assert.ok(encrypted);
-  assert.notEqual(encrypted, secret);
-  assert.equal(encrypted.split(':').length, 3);
-  assert.equal(decryptSecret(encrypted), secret);
-  assert.equal(encryptSecret(null), null);
-  assert.equal(decryptSecret(null), null);
+    assert.ok(encrypted);
+    assert.notEqual(encrypted, secret);
+    assert.equal(encrypted.split(':').length, 3);
+    assert.equal(decryptSecret(encrypted), secret);
+    assert.equal(encryptSecret(null), null);
+    assert.equal(decryptSecret(null), null);
+  } finally {
+    env.encryptionKey = origKey;
+  }
 });
 
 test('sfEndpoints validates Salesforce HTTPS domains and blocks SSRF targets', () => {
@@ -79,9 +85,9 @@ test('parseSfdxAuthUrl parses valid force:// URLs and rejects malformed input', 
 test('organizationStore persists and sanitizes organizations without leaking tokens', async () => {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'deploy-studio-test-'));
   const origPath = env.dataFilePath;
-  const origAuthRequired = env.authRequired;
+  const origEncryptionKey = env.encryptionKey;
   env.dataFilePath = path.join(tempDir, 'orgs.json');
-  env.authRequired = false;
+  env.encryptionKey = env.encryptionKey || '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
   try {
     const created = await createOrganizationRecord({
@@ -111,7 +117,7 @@ test('organizationStore persists and sanitizes organizations without leaking tok
     assert.equal(afterDelete.length, 0);
   } finally {
     env.dataFilePath = origPath;
-    env.authRequired = origAuthRequired;
+    env.encryptionKey = origEncryptionKey;
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
@@ -119,9 +125,9 @@ test('organizationStore persists and sanitizes organizations without leaking tok
 test('Express API endpoints handle health, listing, validation, and 404s', async () => {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'deploy-studio-api-'));
   const origPath = env.dataFilePath;
-  const origAuthRequired = env.authRequired;
+  const origEncryptionKey = env.encryptionKey;
   env.dataFilePath = path.join(tempDir, 'orgs.json');
-  env.authRequired = false;
+  env.encryptionKey = env.encryptionKey || '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -159,7 +165,7 @@ test('Express API endpoints handle health, listing, validation, and 404s', async
   } finally {
     server.close();
     env.dataFilePath = origPath;
-    env.authRequired = origAuthRequired;
+    env.encryptionKey = origEncryptionKey;
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });

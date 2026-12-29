@@ -41,14 +41,18 @@ cd Deployment-studio
 npm run install:all
 ```
 
-### 2. Run Standalone (Single Process)
-Builds the React frontend and starts the Express backend serving both the UI and API on `http://localhost:5000`:
+### 2. Configure & Run Standalone Web Mode (Single Process)
+Standalone web mode requires an explicit `ENCRYPTION_KEY` in `server/.env` (the server fails securely on startup if omitted; no plaintext key file is ever written to disk):
 ```powershell
+copy server\.env.example server\.env
+# Generate a 64-character hex key and paste it into server\.env as ENCRYPTION_KEY=...
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 npm start
 ```
+Builds the React frontend and starts the Express backend serving both the UI and API on `http://localhost:5000`.
 
 ### Development Mode (Hot Reload)
-Run backend and frontend in separate terminals:
+Run backend and frontend in separate terminals (with `ENCRYPTION_KEY` configured in `server/.env`):
 ```powershell
 npm run dev:server
 npm run dev:client
@@ -70,20 +74,20 @@ Build the Windows NSIS Installer (`.exe`) and Portable executable into `release/
 npm run release:win
 ```
 
-In packaged desktop builds, local databases and encrypted org credentials are stored safely in your Windows user profile directory (`%APPDATA%\Deploy Studio\data`), and a local AES-256 encryption key is automatically generated on first launch if `ENCRYPTION_KEY` is not supplied.
+### Desktop Installation, Upgrades & Legacy Migration
+- Local databases and encrypted credentials are stored under `%APPDATA%\Deploy Studio\data`.
+- On first desktop launch, Deploy Studio generates a random 256-bit master key and stores it encrypted via Electron `safeStorage` (Windows DPAPI) in `device-key.enc`.
+- **Upgrading from v1.0.0**: Existing installations with a legacy `.device-key` file are automatically migrated on startup—the legacy key is encrypted into `device-key.enc`, verified against stored credentials, and only then securely removed. If migration or decryption fails, the existing key and database are preserved untouched and startup halts safely.
 
 ---
 
-## Configuration (Optional)
+## Configuration (Standalone Web Mode)
 
-By default, Deploy Studio runs in **open-access standalone mode** without requiring manual `.env` edits for token/SFDX connections.
-
-To enable **OAuth 2.0 Web Flow** or custom settings, copy `server/.env.example` to `server/.env`:
+Copy `server/.env.example` to `server/.env` to configure standalone web mode or OAuth 2.0:
+- `ENCRYPTION_KEY` — **Required in standalone web mode.** 64-character hex key for AES-256-GCM encryption.
 - `PORT` — Backend HTTP port (default `5000`)
-- `ENCRYPTION_KEY` — 64-character hex key for AES-256-GCM credential encryption (auto-generated in local data dir if omitted)
 - `SF_CLIENT_ID` / `SF_CLIENT_SECRET` / `SF_CALLBACK_URL` — Salesforce External Client App / Connected App credentials for OAuth 2.0
 - `SF_API_VERSION` — Default Salesforce API version (default `62.0`)
-- `AUTH_REQUIRED` — Set `true` only if integrating an external Admin Auth Server (`ADMIN_AUTH_URL`)
 
 ---
 
@@ -93,7 +97,13 @@ To enable **OAuth 2.0 Web Flow** or custom settings, copy `server/.env.example` 
 npm test
 ```
 
-## Security Notice
+## Security Architecture & Known Limitations
 
-- Salesforce access tokens and refresh tokens are never exposed to the React frontend and are never committed to Git.
-- Local `.env`, `.device-key`, `data/`, `server/data/`, and `.sf/` directories are excluded via `.gitignore`.
+- **Layer 1 (Key Protection — Desktop):** In the Electron desktop app, the 256-bit master key is protected by Electron `safeStorage` using Windows DPAPI (`device-key.enc`) and decrypted exclusively inside the trusted Electron main process. Plaintext `.device-key` files are no longer created, and decryption errors never trigger silent key regeneration.
+- **Layer 2 (Credential Encryption):** Salesforce OAuth tokens, client secrets, and LLM API keys are encrypted at rest with **AES-256-GCM** using unique random 96-bit IVs and authentication tags, and are never exposed to the React renderer, IPC, `localStorage`, or logs.
+- **Standalone Web Mode Separation:** When running outside Electron (`npm start`), Electron `safeStorage` is not available; encryption relies strictly on the server-side `ENCRYPTION_KEY` environment variable and refuses to start if missing.
+- **DPAPI Threat Model & Limitations:**
+  - Windows DPAPI binds `device-key.enc` to the active Windows user account on the same machine. It protects against offline file theft from another account or machine, **but does not protect against malicious processes executing under the same logged-in Windows user account**.
+  - Copying `%APPDATA%\Deploy Studio\data` to a different Windows user or computer will not transfer decryption access automatically; key decryption will fail intentionally.
+  - Keep appropriate backups of your Salesforce connections and configurations—losing access to the original Windows account makes DPAPI-encrypted credentials unrecoverable without re-authorizing orgs.
+- Local `.env`, `.device-key`, `device-key.enc`, `data/`, `server/data/`, and `.sf/` directories are excluded from Git via `.gitignore`.

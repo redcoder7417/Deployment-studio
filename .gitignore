@@ -6,6 +6,7 @@ node_modules/
 .env.*
 !.env.example
 .device-key
+device-key.enc
 
 # Local databases, caches & Salesforce CLI state
 data/

@@ -16,9 +16,9 @@ import { createOrganizationRecord } from '../src/services/organizationStore.js';
 async function withMockedTestEnv(fn) {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ds-meta-api-'));
   const origPath = env.dataFilePath;
-  const origAuthRequired = env.authRequired;
+  const origEncryptionKey = env.encryptionKey;
   env.dataFilePath = path.join(tempDir, 'organizations.json');
-  env.authRequired = false;
+  env.encryptionKey = env.encryptionKey || '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -31,7 +31,7 @@ async function withMockedTestEnv(fn) {
     server.close();
     closeDatabase();
     env.dataFilePath = origPath;
-    env.authRequired = origAuthRequired;
+    env.encryptionKey = origEncryptionKey;
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 }

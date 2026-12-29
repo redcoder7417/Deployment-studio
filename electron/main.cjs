@@ -1,8 +1,10 @@
-const { app, BrowserWindow, dialog, Menu, shell } = require('electron');
-const { spawn } = require('node:child_process');
+const { app, BrowserWindow, dialog, Menu, safeStorage, shell } = require('electron');
+const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { initializeDesktopMasterKey } = require('./keyManager.cjs');
 
 // Prevent Chromium GPU / Renderer sandbox crashes on newer Windows 11 builds for unsigned builds
 if (process.platform === 'win32') {
@@ -11,23 +13,23 @@ if (process.platform === 'win32') {
 }
 
 let mainWindow = null;
-let serverProcess = null;
+let httpServer = null;
 let serverPort = 5000;
+let closeBackendDbFn = null;
+let clearRuntimeMasterKeyFn = null;
 let isQuitting = false;
 
 function resolveServerPaths() {
   if (app.isPackaged) {
     return {
-      serverEntry: path.join(process.resourcesPath, 'server', 'src', 'server.js'),
-      serverCwd: path.join(process.resourcesPath, 'server'),
+      serverRoot: path.join(process.resourcesPath, 'server'),
       clientDistPath: path.join(process.resourcesPath, 'client', 'dist'),
       iconPath: path.join(process.resourcesPath, 'build', 'icon.ico'),
     };
   }
   const rootDir = path.resolve(__dirname, '..');
   return {
-    serverEntry: path.join(rootDir, 'server', 'src', 'server.js'),
-    serverCwd: path.join(rootDir, 'server'),
+    serverRoot: path.join(rootDir, 'server'),
     clientDistPath: path.join(rootDir, 'client', 'dist'),
     iconPath: path.join(rootDir, 'build', 'icon.ico'),
   };
@@ -61,80 +63,127 @@ async function choosePort() {
   return allocateEphemeralPort();
 }
 
-function waitForBackendHealth(port, timeoutMs = 20000) {
-  const deadline = Date.now() + timeoutMs;
-  return new Promise((resolve, reject) => {
-    const attempt = () => {
-      if (Date.now() > deadline) {
-        return reject(new Error('Timed out waiting for Deploy Studio backend server to start.'));
-      }
-      const req = http.get(`http://127.0.0.1:${port}/api/health`, (res) => {
-        res.resume();
-        if (res.statusCode === 200) {
-          return resolve();
+function readStoredEncryptedPayloads(dataDir) {
+  const payloads = [];
+  const orgsPath = path.join(dataDir, 'organizations.json');
+  if (fs.existsSync(orgsPath)) {
+    try {
+      const orgs = JSON.parse(fs.readFileSync(orgsPath, 'utf8'));
+      if (Array.isArray(orgs)) {
+        for (const org of orgs) {
+          if (org?.encryptedAccessToken) payloads.push(org.encryptedAccessToken);
+          if (org?.encryptedRefreshToken) payloads.push(org.encryptedRefreshToken);
+          if (org?.encryptedClientSecret) payloads.push(org.encryptedClientSecret);
         }
-        setTimeout(attempt, 150);
-      });
-      req.on('error', () => {
-        setTimeout(attempt, 150);
-      });
-      req.setTimeout(1500, () => {
-        req.destroy();
-        setTimeout(attempt, 150);
-      });
-    };
-    attempt();
-  });
+      }
+    } catch {
+      // Malformed JSON handled downstream; ignore here
+    }
+  }
+
+  const dbPath = path.join(dataDir, 'deploy-studio.db');
+  if (fs.existsSync(dbPath)) {
+    try {
+      const { DatabaseSync } = require('node:sqlite');
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const row = db
+          .prepare("SELECT value_json FROM workspace_settings WHERE key = 'workspace_config'")
+          .get();
+        if (row?.value_json) {
+          const parsed = JSON.parse(row.value_json);
+          if (parsed?.encryptedAiApiKey) payloads.push(parsed.encryptedAiApiKey);
+        }
+      } finally {
+        db.close();
+      }
+    } catch {
+      // Table may not exist yet on fresh DB
+    }
+  }
+
+  return payloads;
 }
 
-async function startBackendProcess() {
-  const { serverEntry, serverCwd, clientDistPath } = resolveServerPaths();
+async function startInProcessBackend() {
+  const { serverRoot, clientDistPath } = resolveServerPaths();
   serverPort = await choosePort();
   const userDataDir = path.join(app.getPath('userData'), 'data');
 
-  const childEnv = {
-    ...process.env,
-    ELECTRON_RUN_AS_NODE: '1',
-    NODE_ENV: 'production',
-    PORT: String(serverPort),
-    CLIENT_URL: `http://localhost:${serverPort}`,
-    CLIENT_DIST_PATH: clientDistPath,
-    DEPLOY_STUDIO_DATA_DIR: userDataDir,
-  };
+  // Set runtime directories before loading server/src/config/env.js
+  process.env.NODE_ENV = 'production';
+  process.env.PORT = String(serverPort);
+  process.env.CLIENT_URL = `http://localhost:${serverPort}`;
+  process.env.CLIENT_DIST_PATH = clientDistPath;
+  process.env.DEPLOY_STUDIO_DATA_DIR = userDataDir;
+  // Desktop mode uses DPAPI-protected device-key.enc exclusively, never plaintext env fallback
+  delete process.env.ENCRYPTION_KEY;
 
-  let stderrTail = '';
-  serverProcess = spawn(process.execPath, ['--no-warnings', serverEntry], {
-    cwd: serverCwd,
-    env: childEnv,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
+  const cryptoMod = await import(
+    pathToFileURL(path.join(serverRoot, 'src', 'services', 'cryptoService.js')).href
+  );
+  const {
+    setRuntimeMasterKey,
+    clearRuntimeMasterKey,
+    decryptSecretWithKey,
+  } = cryptoMod;
+  clearRuntimeMasterKeyFn = clearRuntimeMasterKey;
+
+  // Initialize, load, or migrate device-bound master key protected via Windows DPAPI / safeStorage
+  const keyResult = await initializeDesktopMasterKey({
+    dataDir: userDataDir,
+    safeStorage,
+    hasExistingEncryptedDataFn: () => readStoredEncryptedPayloads(userDataDir).length > 0,
+    verifyStoredCredentialsFn: (candidateKeyHex) => {
+      const payloads = readStoredEncryptedPayloads(userDataDir);
+      for (const cipher of payloads) {
+        decryptSecretWithKey(cipher, candidateKeyHex);
+      }
+    },
   });
 
-  serverProcess.stderr.on('data', (chunk) => {
-    stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000);
-  });
+  // Master key remains exclusively inside Electron main-process memory
+  setRuntimeMasterKey(keyResult.masterKeyHex);
 
-  serverProcess.on('exit', (code) => {
-    if (!isQuitting && code !== 0 && code !== null) {
-      dialog.showErrorBox(
-        'Deploy Studio Backend Error',
-        `Local backend server exited unexpectedly (code ${code}).\n\n${stderrTail}`
-      );
-      app.quit();
-    }
-  });
+  const dbMod = await import(
+    pathToFileURL(path.join(serverRoot, 'src', 'config', 'database.js')).href
+  );
+  closeBackendDbFn = dbMod.closeDatabase;
 
-  await waitForBackendHealth(serverPort);
+  const appMod = await import(
+    pathToFileURL(path.join(serverRoot, 'src', 'app.js')).href
+  );
+
+  httpServer = http.createServer(appMod.default);
+  await new Promise((resolve, reject) => {
+    httpServer.once('error', reject);
+    httpServer.listen(serverPort, '127.0.0.1', resolve);
+  });
 }
 
-function stopBackendProcess() {
-  if (!serverProcess) return;
-  try {
-    serverProcess.kill();
-  } catch {
-    // Ignore already terminated process
+function stopInProcessBackend() {
+  if (typeof clearRuntimeMasterKeyFn === 'function') {
+    try {
+      clearRuntimeMasterKeyFn();
+    } catch {
+      // Ignore cleanup error
+    }
   }
-  serverProcess = null;
+  if (httpServer) {
+    try {
+      httpServer.close();
+    } catch {
+      // Ignore close error
+    }
+    httpServer = null;
+  }
+  if (typeof closeBackendDbFn === 'function') {
+    try {
+      closeBackendDbFn();
+    } catch {
+      // Ignore DB close error
+    }
+  }
 }
 
 function createMainWindow() {
@@ -184,27 +233,27 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(async () => {
     try {
-      await startBackendProcess();
+      await startInProcessBackend();
       createMainWindow();
     } catch (err) {
+      stopInProcessBackend();
       dialog.showErrorBox(
-        'Deploy Studio Startup Failed',
-        err?.message || 'Unable to start Deploy Studio desktop runtime.'
+        'Deploy Studio Security / Startup Error',
+        err?.message || 'Unable to initialize Deploy Studio secure runtime.'
       );
-      stopBackendProcess();
       app.quit();
     }
   });
 
   app.on('before-quit', () => {
     isQuitting = true;
-    stopBackendProcess();
+    stopInProcessBackend();
   });
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') {
       isQuitting = true;
-      stopBackendProcess();
+      stopInProcessBackend();
       app.quit();
     }
   });

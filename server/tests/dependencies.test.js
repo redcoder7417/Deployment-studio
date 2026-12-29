@@ -31,10 +31,10 @@ async function withTempDepEnv(fn) {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ds-dep-test-'));
   const origOrgsPath = env.dataFilePath;
   const origDbPath = env.dbFilePath;
-  const origAuthRequired = env.authRequired;
+  const origEncryptionKey = env.encryptionKey;
   env.dataFilePath = path.join(tempDir, 'organizations.json');
   env.dbFilePath = path.join(tempDir, 'deploy-studio.db');
-  env.authRequired = false;
+  env.encryptionKey = env.encryptionKey || '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
   closeDatabase();
 
   const server = http.createServer(app);
@@ -49,7 +49,7 @@ async function withTempDepEnv(fn) {
     closeDatabase();
     env.dataFilePath = origOrgsPath;
     env.dbFilePath = origDbPath;
-    env.authRequired = origAuthRequired;
+    env.encryptionKey = origEncryptionKey;
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 }
