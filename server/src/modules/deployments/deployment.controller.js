@@ -3,6 +3,7 @@ import {
   getDeploymentAnalytics,
   getDeploymentJob,
   listDeployments,
+  startQuickDeploy,
   startValidationOrDeployment,
   syncDeploymentJobStatus,
 } from './deployment.service.js';
@@ -10,6 +11,15 @@ import {
 export async function startDeploymentHandler(req, res, next) {
   try {
     const job = await startValidationOrDeployment(req.body);
+    res.status(201).json({ success: true, data: job });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function quickDeployHandler(req, res, next) {
+  try {
+    const job = await startQuickDeploy(req.params.jobId, req.body || {});
     res.status(201).json({ success: true, data: job });
   } catch (error) {
     next(error);

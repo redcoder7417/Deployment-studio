@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   RefreshCw,
+  Rocket,
 } from 'lucide-react';
 import deploymentService from '../../services/deploymentService';
 import PageHeader from '../../components/common/PageHeader';
@@ -96,6 +97,18 @@ export default function ProcessMonitorPage() {
     }
   };
 
+  const handleQuickDeployJob = async (jobId) => {
+    try {
+      const res = await deploymentService.quickDeploy(jobId, {
+        confirmDeploy: true,
+      });
+      setSelectedJob(res.data);
+      fetchJobs();
+    } catch (err) {
+      setErrorMessage(err.message || 'Quick deploy failed to start.');
+    }
+  };
+
   const columns = [
     {
       key: 'deploymentName',
@@ -156,6 +169,16 @@ export default function ProcessMonitorPage() {
               className="rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
             >
               Sync
+            </button>
+          )}
+          {row.quickDeployEligible && (
+            <button
+              type="button"
+              onClick={() => handleQuickDeployJob(row.jobId)}
+              className="inline-flex items-center gap-1 rounded border border-[#2563EB]/30 bg-[#DBE1FF]/50 px-2 py-1 text-xs font-semibold text-[#004AC6] hover:bg-[#DBE1FF]"
+            >
+              <Rocket className="h-3 w-3" />
+              Quick Deploy
             </button>
           )}
           {(row.status === 'Queued' || row.status === 'Running') && (

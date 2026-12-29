@@ -13,14 +13,17 @@ import {
   cancelDeploymentJob,
   getDeploymentJob,
   resumePendingDeploymentJobs,
+  startQuickDeploy,
   startValidationOrDeployment,
   syncDeploymentJobStatus,
   verifyRetrievedPackageCompleteness,
 } from '../src/modules/deployments/deployment.service.js';
 import {
+  assessQuickDeployEligibility,
   createDeploymentJob,
   updateDeploymentJob,
 } from '../src/modules/deployments/deployment.store.js';
+import { buildDeployRecentValidationSoap } from '../src/integrations/salesforce/salesforceXml.service.js';
 
 async function withTempDeployEnv(fn) {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ds-deploy-life-'));
@@ -692,5 +695,113 @@ test('Phase 2.1 & 2.4: Enforces requireValidationBeforeProd (same content), defa
     assert.ok(
       syncedCanceled.events.some((e) => e.stage === 'Cancelled')
     );
+  });
+});
+
+test('Phase 4.1: Quick deploy via deployRecentValidation enforces test/window/single-use eligibility', async () => {
+  const soap = buildDeployRecentValidationSoap('sess-1', '0AfVALID123');
+  assert.match(soap, /<met:deployRecentValidation>/);
+  assert.match(soap, /<met:validationId>0AfVALID123<\/met:validationId>/);
+
+  await withTempDeployEnv(async () => {
+    const { src, tgt } = await seedOrgs();
+
+    // Ineligible when NoTestRun (testsTotal === 0)
+    const noTestVal = await createDeploymentJob({
+      deploymentName: 'No Test Validation',
+      sourceOrg: src,
+      targetOrg: tgt,
+      operationType: 'validation',
+      checkOnly: true,
+      testLevel: 'NoTestRun',
+      components: [{ metadataType: 'ApexClass', fullName: 'Foo' }],
+    });
+    await updateDeploymentJob(noTestVal.jobId, {
+      status: 'Succeeded',
+      sfAsyncId: '0AfNOTEST',
+      testsTotal: 0,
+      completedAt: new Date().toISOString(),
+    });
+    const noTestFetched = await getDeploymentJob(noTestVal.jobId);
+    assert.equal(noTestFetched.quickDeployEligible, false);
+
+    await assert.rejects(
+      () => startQuickDeploy(noTestVal.jobId, { confirmDeploy: true }),
+      (err) => err.code === 'QUICK_DEPLOY_INELIGIBLE'
+    );
+
+    // Eligible validation with passing Apex tests -> Quick Deploy succeeds and blocks reuse
+    const validWithTests = await createDeploymentJob({
+      deploymentName: 'Tested Validation',
+      sourceOrg: src,
+      targetOrg: tgt,
+      operationType: 'validation',
+      checkOnly: true,
+      apiVersion: '65.0',
+      testLevel: 'RunLocalTests',
+      components: [{ metadataType: 'ApexClass', fullName: 'Foo' }],
+    });
+    await updateDeploymentJob(validWithTests.jobId, {
+      status: 'Succeeded',
+      sfAsyncId: '0AfVALIDTESTED',
+      testsTotal: 5,
+      testsCompleted: 5,
+      testsFailed: 0,
+      completedAt: new Date().toISOString(),
+    });
+
+    const qdJob = await startQuickDeploy(
+      validWithTests.jobId,
+      { confirmDeploy: true, waitForCompletion: true },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://tgt.my.salesforce.com', accessToken: 'tok' }),
+        deployRecentValidationFn: async ({ validationId, apiVersion }) => {
+          assert.equal(validationId, '0AfVALIDTESTED');
+          assert.equal(apiVersion, '65.0');
+          return { asyncProcessId: '0AfQUICK001', done: false };
+        },
+        checkDeployStatusFn: async () => ({
+          id: '0AfQUICK001',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 1,
+          numberComponentErrors: 0,
+          numberTestsTotal: 0,
+          numberTestsCompleted: 0,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+
+    assert.equal(qdJob.status, 'Succeeded');
+    assert.equal(qdJob.sourceValidationJobId, validWithTests.jobId);
+    assert.equal(qdJob.sfAsyncId, '0AfQUICK001');
+
+    // Reusing the same validation is now blocked
+    const reusedCheck = await getDeploymentJob(validWithTests.jobId);
+    assert.equal(reusedCheck.quickDeployEligible, false);
+    await assert.rejects(
+      () => startQuickDeploy(validWithTests.jobId, { confirmDeploy: true }),
+      (err) => err.code === 'QUICK_DEPLOY_INELIGIBLE'
+    );
+
+    // Expired (>10 days old) validation is ineligible
+    const oldEligible = assessQuickDeployEligibility({
+      checkOnly: true,
+      status: 'Succeeded',
+      sfAsyncId: '0AfOLD',
+      testLevel: 'RunLocalTests',
+      testsTotal: 2,
+      testsFailed: 0,
+      completedAt: new Date(Date.now() - 12 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+    assert.equal(oldEligible.eligible, false);
   });
 });

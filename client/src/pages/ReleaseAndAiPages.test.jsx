@@ -34,6 +34,7 @@ vi.mock('../services/deploymentService', () => ({
     getJob: vi.fn(),
     refreshJob: vi.fn(),
     cancelJob: vi.fn(),
+    quickDeploy: vi.fn(),
     getAnalytics: vi.fn(),
   },
 }));
@@ -149,12 +150,21 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
         deploymentName: 'Release Core (Validation)',
         status: 'Succeeded',
         currentStage: 'Completed',
+        quickDeployEligible: true,
         componentsDeployed: 2,
         componentCount: 2,
         componentsErrors: 0,
         testsCompleted: 2,
         testsTotal: 2,
         testsFailed: 0,
+      },
+    });
+    deploymentService.quickDeploy.mockResolvedValue({
+      data: {
+        jobId: 'job-qd-1',
+        sfAsyncId: '0AfQD1',
+        deploymentName: 'Release Core (Validation) (Quick Deploy)',
+        status: 'Running',
       },
     });
 
@@ -169,6 +179,13 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
 
     await user.click(screen.getByRole('button', { name: /Run Check-Only Validation/i }));
     expect(await screen.findByText(/SF ID: 0AfVAL/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Quick Deploy/i }));
+    await waitFor(() => {
+      expect(deploymentService.quickDeploy).toHaveBeenCalledWith('job-val-2', {
+        confirmDeploy: true,
+      });
+    });
   });
 
   it('DeploymentsPage enforces confirmation modal before dispatching deployment', async () => {

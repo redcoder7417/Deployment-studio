@@ -3,6 +3,7 @@ import env from '../../config/env.js';
 import {
   cancelDeploy,
   checkDeployStatus,
+  deployRecentValidation,
   retrievePackageZip,
   startDeploy,
 } from '../../integrations/salesforce/metadataApi.client.js';
@@ -13,6 +14,7 @@ import { getDeploymentPackageById } from '../packages/package.store.js';
 import { getWorkspaceSettingsRaw } from '../settings/settings.store.js';
 import {
   appendDeploymentEvent,
+  assessQuickDeployEligibility,
   computeDeploymentAnalytics,
   computePackageContentHash,
   createDeploymentJob,
@@ -1142,4 +1144,204 @@ export async function cancelDeploymentJob(
 
 export async function getDeploymentAnalytics() {
   return computeDeploymentAnalytics();
+}
+
+/**
+ * Phase 4.1: Quick deploys a previously succeeded, still-eligible validation that ran Apex tests.
+ */
+export async function startQuickDeploy(
+  validationJobId,
+  body = {},
+  {
+    authRunner = withOrgAuthRetry,
+    deployRecentValidationFn = deployRecentValidation,
+    checkDeployStatusFn = checkDeployStatus,
+    cancelDeployFn = cancelDeploy,
+    pollIntervalMs = env.deployPollInitialMs,
+    maxIntervalMs = env.deployPollMaxIntervalMs,
+    maxDurationMs = body.maxPollDurationMs ?? env.deployMaxDurationMs,
+    maxPolls = undefined,
+  } = {}
+) {
+  if (body.confirmDeploy !== true) {
+    throw new AppError(
+      'Explicit deployment confirmation (confirmDeploy: true) is required before executing Quick Deploy.',
+      400,
+      'DEPLOY_CONFIRMATION_REQUIRED'
+    );
+  }
+
+  const valJob = await getDeploymentJob(validationJobId);
+  const eligibility = assessQuickDeployEligibility(valJob);
+  if (!eligibility.eligible) {
+    throw new AppError(
+      eligibility.reason,
+      400,
+      'QUICK_DEPLOY_INELIGIBLE'
+    );
+  }
+
+  const targetOrg = await findOrganizationByIdRaw(valJob.targetOrg.id);
+  if (!targetOrg) {
+    throw new AppError(
+      `Target organization "${valJob.targetOrg.id}" not found.`,
+      404,
+      'ORG_NOT_FOUND'
+    );
+  }
+
+  const effectiveApiVersion =
+    body.apiVersion ||
+    valJob.apiVersion ||
+    targetOrg.apiVersionOverride ||
+    targetOrg.detectedApiVersion ||
+    env.sfApiVersion;
+
+  const deploymentName =
+    String(body.deploymentName || '').trim() ||
+    `${valJob.deploymentName} (Quick Deploy)`;
+
+  const job = await createDeploymentJob({
+    packageId: valJob.packageId,
+    packageName: valJob.packageName,
+    deploymentName,
+    sourceOrg: valJob.sourceOrg,
+    targetOrg,
+    operationType: 'deployment',
+    checkOnly: false,
+    apiVersion: effectiveApiVersion,
+    packageHash: valJob.packageHash,
+    sourceValidationJobId: valJob.jobId,
+    testLevel: valJob.testLevel,
+    runTests: valJob.runTests || [],
+    rollbackOnError: valJob.rollbackOnError,
+    ignoreWarnings: valJob.ignoreWarnings,
+    components: valJob.components || [],
+    initiatedBy: body.initiatedBy || 'Deploy Studio User',
+  });
+
+  const runnerPromise = (async () => {
+    const entry = {
+      retrieveController: new AbortController(),
+      pollController: new AbortController(),
+      cancelRequested: false,
+      startDeployInFlight: false,
+      authRunner,
+      checkDeployStatusFn,
+      cancelDeployFn,
+      apiVersion: effectiveApiVersion,
+      targetOrgId: targetOrg.id,
+      checkOnly: false,
+    };
+    activeJobs.set(job.jobId, entry);
+
+    try {
+      await updateDeploymentJob(job.jobId, {
+        status: 'Running',
+        currentStage: 'Submitting Quick Deploy',
+        deploymentStatus: 'In Progress',
+      });
+      await appendDeploymentEvent(
+        job.jobId,
+        'Submitting Quick Deploy',
+        `Triggering deployRecentValidation for validated Salesforce job ${valJob.sfAsyncId}.`
+      );
+
+      entry.startDeployInFlight = true;
+      let started;
+      try {
+        started = await authRunner(targetOrg.id, (creds) =>
+          deployRecentValidationFn({
+            instanceUrl: creds.instanceUrl,
+            accessToken: creds.accessToken,
+            validationId: valJob.sfAsyncId,
+            apiVersion: effectiveApiVersion,
+          })
+        );
+      } finally {
+        entry.startDeployInFlight = false;
+      }
+
+      const usedAt = new Date().toISOString();
+      await updateDeploymentJob(valJob.jobId, { quickDeployUsedAt: usedAt });
+      await appendDeploymentEvent(
+        valJob.jobId,
+        'Quick Deploy Triggered',
+        `Quick Deploy started as ${started.asyncProcessId} (Deploy Studio job ${job.jobId}).`
+      );
+
+      await updateDeploymentJob(job.jobId, {
+        sfAsyncId: started.asyncProcessId,
+        currentStage: entry.cancelRequested
+          ? 'Cancelling on Salesforce'
+          : 'Waiting for Salesforce',
+      });
+      await appendDeploymentEvent(
+        job.jobId,
+        'Waiting for Salesforce',
+        `Salesforce Async Job ID assigned: ${started.asyncProcessId}`
+      );
+
+      if (entry.cancelRequested) {
+        try {
+          await authRunner(targetOrg.id, (creds) =>
+            cancelDeployFn({
+              instanceUrl: creds.instanceUrl,
+              accessToken: creds.accessToken,
+              asyncProcessId: started.asyncProcessId,
+              apiVersion: effectiveApiVersion,
+            })
+          );
+          await updateDeploymentJob(job.jobId, {
+            status: 'Cancelling',
+            currentStage: 'Cancelling on Salesforce',
+          });
+        } catch (cancelErr) {
+          entry.cancelRequested = false;
+          await appendDeploymentEvent(
+            job.jobId,
+            'Cancel Failed',
+            `Failed to cancel Quick Deploy ${started.asyncProcessId}: ${cancelErr.message}`,
+            'error'
+          );
+        }
+      }
+
+      return await pollDeployUntilDone({
+        jobId: job.jobId,
+        sfAsyncId: started.asyncProcessId,
+        targetOrgId: targetOrg.id,
+        checkOnly: false,
+        apiVersion: effectiveApiVersion,
+        authRunner,
+        checkDeployStatusFn,
+        pollIntervalMs,
+        maxIntervalMs,
+        maxDurationMs,
+        maxPolls,
+      });
+    } catch (err) {
+      await appendDeploymentEvent(
+        job.jobId,
+        'Failed',
+        err.message || 'Quick Deploy failed.',
+        'error'
+      );
+      return updateDeploymentJob(job.jobId, {
+        status: 'Failed',
+        currentStage: 'Failed',
+        deploymentStatus: 'Failed',
+        errorMessage: err.message || 'Quick Deploy failed.',
+        completedAt: new Date().toISOString(),
+      });
+    } finally {
+      activeJobs.delete(job.jobId);
+    }
+  })();
+
+  if (body.waitForCompletion === true) {
+    return runnerPromise;
+  }
+  runnerPromise.catch(() => {});
+  return job;
 }

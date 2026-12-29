@@ -52,6 +52,15 @@ const deploymentService = {
     return response.data;
   },
 
+  async quickDeploy(jobId, payload = { confirmDeploy: true }) {
+    const response = await api.post(
+      `/deployments/${encodeURIComponent(jobId)}/quick-deploy`,
+      payload,
+      { timeout: DEPLOY_TIMEOUT }
+    );
+    return response.data;
+  },
+
   async getAnalytics() {
     const response = await api.get('/deployments/analytics');
     return response.data;

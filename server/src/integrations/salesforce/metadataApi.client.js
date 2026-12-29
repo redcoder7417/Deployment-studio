@@ -11,6 +11,7 @@ import {
   buildCancelDeploySoap,
   buildCheckDeployStatusSoap,
   buildCheckRetrieveStatusSoap,
+  buildDeployRecentValidationSoap,
   buildDeploySoap,
   buildDescribeMetadataSoap,
   buildListMetadataSoap,
@@ -619,5 +620,46 @@ export async function cancelDeploy({
   return {
     id: result?.id || asyncProcessId,
     done: result?.done === 'true' || result?.done === true,
+  };
+}
+
+/**
+ * Triggers a Salesforce Quick Deploy using a prior successful check-only validation ID.
+ */
+export async function deployRecentValidation({
+  instanceUrl,
+  accessToken,
+  validationId,
+  apiVersion = env.sfApiVersion,
+  httpClient = axios,
+  signal = undefined,
+}) {
+  const envelope = buildDeployRecentValidationSoap(accessToken, validationId);
+  const xmlText = await postSoapRequest({
+    instanceUrl,
+    soapEnvelope: envelope,
+    apiVersion,
+    httpClient,
+    signal,
+  });
+
+  const result = parseMetadataSoapResponse(
+    xmlText,
+    'deployRecentValidationResponse'
+  );
+  const asyncProcessId =
+    typeof result === 'string' ? result.trim() : result?.id || null;
+  if (!asyncProcessId) {
+    throw new AppError(
+      'Salesforce deployRecentValidation did not return an async process ID.',
+      502,
+      'SF_INVALID_RESPONSE'
+    );
+  }
+
+  return {
+    asyncProcessId,
+    done: false,
+    state: 'Queued',
   };
 }

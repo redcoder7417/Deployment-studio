@@ -333,7 +333,7 @@ function initializeSchema(db) {
     db.exec('ALTER TABLE metadata_inventory ADD COLUMN created_by TEXT');
   }
 
-  // Ensure api_version and package_hash columns exist on pre-existing deployment_jobs databases
+  // Ensure api_version, package_hash, and quick-deploy columns exist on pre-existing deployment_jobs databases
   const jobCols = db.prepare('PRAGMA table_info(deployment_jobs)').all();
   const jobColNames = new Set(jobCols.map((c) => c.name));
   if (!jobColNames.has('api_version')) {
@@ -341,6 +341,12 @@ function initializeSchema(db) {
   }
   if (!jobColNames.has('package_hash')) {
     db.exec('ALTER TABLE deployment_jobs ADD COLUMN package_hash TEXT');
+  }
+  if (!jobColNames.has('source_validation_job_id')) {
+    db.exec('ALTER TABLE deployment_jobs ADD COLUMN source_validation_job_id TEXT');
+  }
+  if (!jobColNames.has('quick_deploy_used_at')) {
+    db.exec('ALTER TABLE deployment_jobs ADD COLUMN quick_deploy_used_at TEXT');
   }
 }
 

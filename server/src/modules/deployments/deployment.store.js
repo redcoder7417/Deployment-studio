@@ -58,12 +58,68 @@ function mapEventRow(row) {
   };
 }
 
+const QUICK_DEPLOY_WINDOW_MS = 10 * 24 * 60 * 60 * 1000;
+
+export function assessQuickDeployEligibility(job, nowMs = Date.now()) {
+  if (!job) {
+    return { eligible: false, reason: 'Validation job not found.' };
+  }
+  if (!job.checkOnly) {
+    return {
+      eligible: false,
+      reason: 'Only check-only validation jobs can be quick deployed.',
+    };
+  }
+  if (job.status !== 'Succeeded') {
+    return {
+      eligible: false,
+      reason: `Validation status is "${job.status}"; only Succeeded validations qualify for quick deploy.`,
+    };
+  }
+  if (!job.sfAsyncId) {
+    return {
+      eligible: false,
+      reason: 'Validation job is missing a Salesforce Async Validation ID.',
+    };
+  }
+  if (job.quickDeployUsedAt) {
+    return {
+      eligible: false,
+      reason: 'This validation has already been used for quick deploy.',
+    };
+  }
+  if (!job.testLevel || job.testLevel === 'NoTestRun' || !(job.testsTotal > 0)) {
+    return {
+      eligible: false,
+      reason:
+        'Salesforce quick deploy requires a successful validation that executed Apex tests.',
+    };
+  }
+  if (job.testsFailed > 0) {
+    return {
+      eligible: false,
+      reason: 'Validations with Apex test failures are ineligible for quick deploy.',
+    };
+  }
+  const refIso = job.completedAt || job.startedAt;
+  const refMs = refIso ? Date.parse(refIso) : NaN;
+  if (!Number.isFinite(refMs) || nowMs - refMs > QUICK_DEPLOY_WINDOW_MS) {
+    return {
+      eligible: false,
+      reason:
+        "Validation has exceeded Salesforce's 10-day quick-deploy eligibility window.",
+    };
+  }
+
+  return { eligible: true, reason: null };
+}
+
 function mapJobRow(row, events = undefined) {
   const details = parseJsonSafe(row.details_json, {});
   const components = parseJsonSafe(row.components_json, []);
   const runTests = parseJsonSafe(row.run_tests_json, []);
 
-  return {
+  const mapped = {
     jobId: row.job_id,
     sfAsyncId: row.sf_async_id || null,
     packageId: row.package_id || null,
@@ -82,6 +138,8 @@ function mapJobRow(row, events = undefined) {
     checkOnly: Boolean(row.check_only),
     apiVersion: row.api_version || null,
     packageHash: row.package_hash || null,
+    sourceValidationJobId: row.source_validation_job_id || null,
+    quickDeployUsedAt: row.quick_deploy_used_at || null,
     testLevel: row.test_level,
     runTests,
     rollbackOnError: Boolean(row.rollback_on_error),
@@ -105,6 +163,16 @@ function mapJobRow(row, events = undefined) {
     createdAt: row.created_at,
     ...(events !== undefined ? { events } : {}),
   };
+
+  const eligibility = mapped.checkOnly
+    ? assessQuickDeployEligibility(mapped)
+    : { eligible: false, reason: null };
+
+  return {
+    ...mapped,
+    quickDeployEligible: eligibility.eligible,
+    quickDeployIneligibleReason: eligibility.reason,
+  };
 }
 
 export async function createDeploymentJob({
@@ -117,6 +185,7 @@ export async function createDeploymentJob({
   checkOnly,
   apiVersion = null,
   packageHash = null,
+  sourceValidationJobId = null,
   testLevel = 'NoTestRun',
   runTests = [],
   rollbackOnError = true,
@@ -140,13 +209,14 @@ export async function createDeploymentJob({
       `INSERT INTO deployment_jobs (
         job_id, sf_async_id, package_id, package_name, deployment_name,
         source_org_id, source_org_name, target_org_id, target_org_name, target_env_type,
-        operation_type, check_only, api_version, package_hash, test_level, run_tests_json, rollback_on_error, ignore_warnings,
+        operation_type, check_only, api_version, package_hash, source_validation_job_id, quick_deploy_used_at,
+        test_level, run_tests_json, rollback_on_error, ignore_warnings,
         status, validation_status, deployment_status, current_stage,
         component_count, components_deployed, components_errors,
         tests_total, tests_completed, tests_failed,
         error_message, details_json, components_json, initiated_by,
         started_at, completed_at, created_at
-      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Queued', ?, ?, 'Queued', ?, 0, 0, 0, 0, 0, NULL, ?, ?, ?, ?, NULL, ?)`
+      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'Queued', ?, ?, 'Queued', ?, 0, 0, 0, 0, 0, NULL, ?, ?, ?, ?, NULL, ?)`
     ).run(
       jobId,
       packageId,
@@ -161,6 +231,7 @@ export async function createDeploymentJob({
       checkOnly ? 1 : 0,
       apiVersion,
       effectiveHash,
+      sourceValidationJobId,
       testLevel,
       JSON.stringify(runTests),
       rollbackOnError ? 1 : 0,
@@ -234,13 +305,17 @@ export async function updateDeploymentJob(jobId, patch = {}) {
     patch.details !== undefined ? JSON.stringify(patch.details) : existing.details_json;
   const completedAt =
     patch.completedAt !== undefined ? patch.completedAt : existing.completed_at;
+  const quickDeployUsedAt =
+    patch.quickDeployUsedAt !== undefined
+      ? patch.quickDeployUsedAt
+      : existing.quick_deploy_used_at;
 
   db.prepare(
     `UPDATE deployment_jobs
      SET sf_async_id = ?, status = ?, validation_status = ?, deployment_status = ?,
          current_stage = ?, components_deployed = ?, components_errors = ?,
          tests_total = ?, tests_completed = ?, tests_failed = ?,
-         error_message = ?, details_json = ?, completed_at = ?
+         error_message = ?, details_json = ?, completed_at = ?, quick_deploy_used_at = ?
      WHERE job_id = ?`
   ).run(
     sfAsyncId,
@@ -256,6 +331,7 @@ export async function updateDeploymentJob(jobId, patch = {}) {
     errorMessage,
     detailsJson,
     completedAt,
+    quickDeployUsedAt,
     jobId
   );
 

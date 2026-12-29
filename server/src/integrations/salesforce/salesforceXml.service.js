@@ -233,6 +233,16 @@ export function buildCancelDeploySoap(sessionId, asyncProcessId) {
   return buildMetadataSoapEnvelope(sessionId, body);
 }
 
+export function buildDeployRecentValidationSoap(sessionId, validationId) {
+  const body = [
+    '    <met:deployRecentValidation>',
+    `      <met:validationId>${escapeXml(validationId)}</met:validationId>`,
+    '    </met:deployRecentValidation>',
+  ].join('\n');
+
+  return buildMetadataSoapEnvelope(sessionId, body);
+}
+
 export function toArray(value) {
   if (value === undefined || value === null || value === '') return [];
   return Array.isArray(value) ? value : [value];

@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   ExternalLink,
+  Rocket,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
@@ -52,7 +53,9 @@ export default function RiskValidationPage() {
   const [riskLoading, setRiskLoading] = useState(false);
   const [assessment, setAssessment] = useState(null);
   const [validating, setValidating] = useState(false);
+  const [quickDeploying, setQuickDeploying] = useState(false);
   const [validationJob, setValidationJob] = useState(null);
+  const [quickDeployJob, setQuickDeployJob] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
 
   useEffect(() => {
@@ -228,6 +231,25 @@ export default function RiskValidationPage() {
       }
     } finally {
       setValidating(false);
+    }
+  };
+
+  const handleQuickDeploy = async () => {
+    if (!validationJob?.jobId || !validationJob?.quickDeployEligible) return;
+    setQuickDeploying(true);
+    setErrorMessage('');
+    try {
+      const res = await deploymentService.quickDeploy(validationJob.jobId, {
+        confirmDeploy: true,
+      });
+      setQuickDeployJob(res.data);
+      setValidationJob((prev) =>
+        prev ? { ...prev, quickDeployEligible: false } : prev
+      );
+    } catch (err) {
+      setErrorMessage(err.message || 'Quick deploy failed to start.');
+    } finally {
+      setQuickDeploying(false);
     }
   };
 
@@ -488,17 +510,50 @@ export default function RiskValidationPage() {
               )}
 
               {validationJob.status === 'Succeeded' && (
-                <div className="mt-3 flex items-center justify-between gap-2 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
                   <span className="inline-flex items-center gap-1.5">
                     <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    Salesforce check-only validation succeeded. You may proceed to Deployments.
+                    Salesforce check-only validation succeeded.
+                    {validationJob.quickDeployEligible
+                      ? ' Eligible for Quick Deploy.'
+                      : validationJob.quickDeployIneligibleReason
+                        ? ` (${validationJob.quickDeployIneligibleReason})`
+                        : ''}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {validationJob.quickDeployEligible && (
+                      <button
+                        type="button"
+                        disabled={quickDeploying}
+                        onClick={handleQuickDeploy}
+                        className="stitch-btn-primary px-3 py-1.5 text-xs"
+                      >
+                        <Rocket className="h-3.5 w-3.5" aria-hidden="true" />
+                        {quickDeploying ? 'Quick Deploying...' : 'Quick Deploy'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => navigate('/deployments')}
+                      className="font-semibold text-emerald-900 underline"
+                    >
+                      Go to Deployments →
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {quickDeployJob && (
+                <div className="mt-3 flex items-center justify-between gap-2 rounded border border-[#2563EB]/30 bg-[#DBE1FF]/40 px-3 py-2 text-xs text-[#182D63]">
+                  <span>
+                    Quick Deploy job <strong>{quickDeployJob.deploymentName}</strong> ({quickDeployJob.status}) started.
                   </span>
                   <button
                     type="button"
-                    onClick={() => navigate('/deployments')}
-                    className="font-semibold text-emerald-900 underline"
+                    onClick={() => navigate('/process-monitor')}
+                    className="font-semibold underline"
                   >
-                    Go to Deployments →
+                    View in Process Monitor →
                   </button>
                 </div>
               )}
