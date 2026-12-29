@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   CheckCircle2,
@@ -15,9 +14,10 @@ import StatCard from '../../components/common/StatCard';
 import DataTable from '../../components/common/DataTable';
 import StatusBadge from '../../components/common/StatusBadge';
 import LoadingState from '../../components/common/LoadingState';
+import { useAppContext } from '../../context/AppContext';
 
 export default function DeploymentHistoryPage() {
-  const navigate = useNavigate();
+  const { openAiAgent } = useAppContext();
   const [analytics, setAnalytics] = useState(null);
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -151,7 +151,12 @@ export default function DeploymentHistoryPage() {
         row.status === 'Failed' ? (
           <button
             type="button"
-            onClick={() => navigate(`/ai-assistant?jobId=${row.jobId}`)}
+            onClick={() =>
+              openAiAgent({
+                jobId: row.jobId,
+                question: `Diagnose why "${row.deploymentName}" (${row.jobId}) failed and explain how to fix it.`,
+              })
+            }
             className="text-xs font-medium text-[#2563EB] hover:underline"
           >
             Diagnose

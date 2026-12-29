@@ -1,9 +1,22 @@
 import { analyzeSalesforceErrors } from './errorAnalyzer.service.js';
-import { assistWithDeploymentContext, getAiUsage } from './ai.service.js';
+import {
+  assistWithDeploymentContext,
+  chatWithAppAgent,
+  getAiUsage,
+} from './ai.service.js';
 
 export async function assistHandler(req, res, next) {
   try {
     const result = await assistWithDeploymentContext(req.body || {});
+    res.json({ success: true, data: result });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function agentChatHandler(req, res, next) {
+  try {
+    const result = await chatWithAppAgent(req.body || {});
     res.json({ success: true, data: result });
   } catch (error) {
     next(error);

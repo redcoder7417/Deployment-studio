@@ -12,7 +12,6 @@ import DeploymentsPage from '../pages/Deployments/DeploymentsPage';
 import ProcessMonitorPage from '../pages/ProcessMonitor/ProcessMonitorPage';
 import DeploymentTrackerPage from '../pages/DeploymentTracker/DeploymentTrackerPage';
 import DeploymentHistoryPage from '../pages/DeploymentHistory/DeploymentHistoryPage';
-import AiAssistantPage from '../pages/AiAssistant/AiAssistantPage';
 import SettingsPage from '../pages/Settings/SettingsPage';
 
 const ROUTE_VIEWS = [
@@ -27,7 +26,6 @@ const ROUTE_VIEWS = [
   { path: '/process-monitor', render: () => <ProcessMonitorPage /> },
   { path: '/deployment-tracker', render: () => <DeploymentTrackerPage /> },
   { path: '/deployment-history', render: () => <DeploymentHistoryPage /> },
-  { path: '/ai-assistant', render: () => <AiAssistantPage /> },
   { path: '/settings', render: () => <SettingsPage /> },
 ];
 

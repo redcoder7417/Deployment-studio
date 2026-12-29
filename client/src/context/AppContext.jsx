@@ -20,6 +20,8 @@ export function AppProvider({ children }) {
   const [deployments, setDeployments] = useState([]);
   const [deploymentsLoading, setDeploymentsLoading] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [aiAgentOpen, setAiAgentOpen] = useState(false);
+  const [aiAgentRequest, setAiAgentRequest] = useState(null);
   const [globalSearch, setGlobalSearch] = useState('');
   const [activeEnvironment, setActiveEnvironment] = useState('Local Workspace');
 
@@ -220,6 +222,21 @@ export function AppProvider({ children }) {
     setSidebarCollapsed((prev) => !prev);
   };
 
+  const toggleAiAgent = useCallback(() => {
+    setAiAgentOpen((prev) => !prev);
+  }, []);
+
+  const openAiAgent = useCallback(({ jobId = null, question = '' } = {}) => {
+    setAiAgentOpen(true);
+    if (jobId || question) {
+      setAiAgentRequest({
+        id: `${Date.now()}-${Math.random()}`,
+        jobId,
+        question,
+      });
+    }
+  }, []);
+
   return (
     <AppContext.Provider
       value={{
@@ -235,6 +252,11 @@ export function AppProvider({ children }) {
         sidebarCollapsed,
         setSidebarCollapsed,
         toggleSidebar,
+        aiAgentOpen,
+        setAiAgentOpen,
+        toggleAiAgent,
+        aiAgentRequest,
+        openAiAgent,
         globalSearch,
         setGlobalSearch,
         activeEnvironment,

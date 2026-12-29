@@ -25,6 +25,7 @@ export default function DeploymentsPage() {
     backendConnected,
     packageDraft,
     refreshDeployments,
+    openAiAgent,
   } = useAppContext();
 
   const connectedOrgs = useMemo(
@@ -430,7 +431,12 @@ export default function DeploymentsPage() {
                   <span>{activeJob.errorMessage}</span>
                   <button
                     type="button"
-                    onClick={() => navigate(`/ai-assistant?jobId=${activeJob.jobId}`)}
+                    onClick={() =>
+                      openAiAgent({
+                        jobId: activeJob.jobId,
+                        question: `Diagnose why deployment "${activeJob.deploymentName}" (${activeJob.jobId}) failed and how to resolve it.`,
+                      })
+                    }
                     className="shrink-0 font-semibold text-red-900 underline"
                   >
                     Diagnose with AI →

@@ -7,6 +7,7 @@ import { getDeploymentPackageById } from '../packages/package.store.js';
 import { getRiskAssessmentById } from '../risk/risk.store.js';
 import { analyzeSalesforceErrors } from './errorAnalyzer.service.js';
 import { invokeConfiguredLlm, listAiUsageLogs } from './llmClient.service.js';
+import { exploreWorkspaceContext } from './workspaceExplorer.service.js';
 
 /**
  * Generates deterministic + optionally LLM-enriched diagnostics across
@@ -138,4 +139,161 @@ export async function assistWithDeploymentContext(
 
 export async function getAiUsage(limit = 25) {
   return listAiUsageLogs(limit);
+}
+
+function buildDeterministicWorkspaceAnswer(snapshot, question, errorAnalysis) {
+  const q = String(question || '').toLowerCase();
+  const lines = [];
+
+  if (errorAnalysis && (errorAnalysis.matchedCodes?.length > 0 || snapshot.inspectedJob)) {
+    lines.push(
+      `**Deployment / Error Diagnosis (${errorAnalysis.category} · ${errorAnalysis.severity}):** ${errorAnalysis.summary}`
+    );
+    if (errorAnalysis.troubleshootingSteps?.length > 0) {
+      lines.push(`- ${errorAnalysis.troubleshootingSteps.join('\n- ')}`);
+    }
+  }
+
+  if (snapshot.matchedMetadata.length > 0) {
+    const items = snapshot.matchedMetadata
+      .slice(0, 10)
+      .map((m) => `\`${m.metadataType}: ${m.fullName}\` (${m.organization})`)
+      .join(', ');
+    lines.push(`**Matching Metadata Components (${snapshot.matchedMetadata.length}):** ${items}`);
+  }
+
+  const orgList = snapshot.organizations;
+  if (q.includes('org') || q.includes('connect') || lines.length === 0) {
+    const connected = orgList.filter((o) => o.connectionStatus === 'Connected');
+    lines.push(
+      `**Organizations (${connected.length}/${orgList.length} connected):** ${
+        orgList.length > 0
+          ? orgList.map((o) => `${o.name} [${o.environmentType}, ${o.connectionStatus}]`).join('; ')
+          : 'No Salesforce organizations connected yet.'
+      }`
+    );
+  }
+
+  const invEntries = Object.entries(snapshot.metadataInventorySummary || {});
+  if (invEntries.length > 0 && (q.includes('metadata') || q.includes('count') || q.includes('explore') || lines.length < 3)) {
+    lines.push(
+      `**Cached Metadata Inventory:** ${invEntries
+        .map(([orgName, info]) => `${orgName}: ${info.totalComponents} component(s)`)
+        .join(' | ')}`
+    );
+  }
+
+  if (snapshot.activePackageDraft?.componentCount > 0 && (q.includes('package') || q.includes('draft') || lines.length < 4)) {
+    lines.push(
+      `**Active Package Draft:** ${snapshot.activePackageDraft.componentCount} component(s) (${snapshot.activePackageDraft.components
+        .slice(0, 6)
+        .map((c) => `${c.metadataType}:${c.fullName}`)
+        .join(', ')})`
+    );
+  }
+
+  if (snapshot.recentDeploymentJobs.length > 0 && (q.includes('deploy') || q.includes('fail') || q.includes('valid') || q.includes('job') || lines.length < 4)) {
+    const latest = snapshot.recentDeploymentJobs[0];
+    lines.push(
+      `**Latest Execution:** ${latest.deploymentName} (${latest.operationType}) — ${latest.status}${
+        latest.errorMessage ? ` · ${latest.errorMessage}` : ''
+      }`
+    );
+  }
+
+  return lines.join('\n\n') || 'No matching workspace records found yet.';
+}
+
+/**
+ * Full-app Workspace AI Agent for the collapsible right sidebar.
+ * Explores organizations, metadata caches, XML excerpts, comparisons, packages,
+ * dependency graphs, risks, deployments, and settings cleanly.
+ */
+export async function chatWithAppAgent(
+  {
+    question = '',
+    messages = [],
+    activeTab = '',
+    activePageTitle = '',
+    packageDraft = null,
+    jobId = null,
+  } = {},
+  {
+    llmInvoker = invokeConfiguredLlm,
+    explorerFn = exploreWorkspaceContext,
+  } = {}
+) {
+  const cleanQuestion = String(question || '').trim();
+  if (!cleanQuestion) {
+    throw new AppError('Ask a question for the Deploy Studio AI Agent.', 400, 'VALIDATION_ERROR');
+  }
+
+  const snapshot = await explorerFn({
+    question: cleanQuestion,
+    activeTab,
+    activePageTitle,
+    packageDraft,
+    jobId,
+  });
+
+  const errorAnalysis =
+    snapshot.inspectedJob || /fail|error|invalid|coverage|missing/i.test(cleanQuestion)
+      ? analyzeSalesforceErrors({
+          rawText: cleanQuestion,
+          job: snapshot.inspectedJob
+            ? {
+                errorMessage: snapshot.inspectedJob.errorMessage,
+                details: {
+                  componentFailures: snapshot.inspectedJob.componentFailures,
+                  testFailures: snapshot.inspectedJob.testFailures,
+                },
+              }
+            : null,
+        })
+      : null;
+
+  const recentHistory = Array.isArray(messages)
+    ? messages
+        .slice(-8)
+        .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && m.content)
+        .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${String(m.content).slice(0, 800)}`)
+        .join('\n')
+    : '';
+
+  const userPromptPayload = {
+    question: cleanQuestion,
+    recentConversation: recentHistory || undefined,
+    errorClassification: errorAnalysis,
+    workspaceSnapshot: snapshot,
+  };
+
+  const llmResult = await llmInvoker({
+    feature: 'workspace_agent',
+    systemPrompt:
+      'You are the Deploy Studio Workspace AI Agent embedded in the right sidebar of a Salesforce DevOps desktop application. You have read-only access to the full workspaceSnapshot provided in JSON (connected orgs, cached metadata inventory & XML excerpts, comparisons, packages, active package draft, dependency analyses, risk assessments, deployment/validation jobs, analytics, and settings). Answer concisely and accurately using ONLY observed workspace facts. Never fabricate component names, orgs, or deployment statuses. If requested metadata has not been retrieved/cached yet, tell the user which page/action fetches it.',
+    userPrompt: JSON.stringify(userPromptPayload, null, 2),
+  });
+
+  const answer =
+    llmResult.text || buildDeterministicWorkspaceAnswer(snapshot, cleanQuestion, errorAnalysis);
+
+  return {
+    answer,
+    exploredSummary: {
+      activePage: snapshot.activeView.pageTitle,
+      organizationsCount: snapshot.organizations.length,
+      matchedMetadataCount: snapshot.matchedMetadata.length,
+      xmlExcerptsCount: snapshot.xmlExcerpts.length,
+      comparisonsCount: snapshot.recentComparisons.length,
+      packagesCount: snapshot.savedPackages.length,
+      jobsCount: snapshot.recentDeploymentJobs.length,
+    },
+    llm: {
+      usedExternalLlm: llmResult.usedExternalLlm,
+      provider: llmResult.provider,
+      model: llmResult.model,
+      usage: llmResult.usage || null,
+      warning: llmResult.warning || null,
+    },
+  };
 }

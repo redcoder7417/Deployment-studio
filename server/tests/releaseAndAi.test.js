@@ -26,7 +26,14 @@ import {
   inferProviderFromApiKey,
   redactSensitiveText,
 } from '../src/modules/ai/llmClient.service.js';
-import { assistWithDeploymentContext } from '../src/modules/ai/ai.service.js';
+import {
+  assistWithDeploymentContext,
+  chatWithAppAgent,
+} from '../src/modules/ai/ai.service.js';
+import {
+  saveComponentXmlEntries,
+  upsertInventorySnapshot,
+} from '../src/modules/metadata/metadataStore.js';
 
 async function withTempEnv(fn) {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ds-release-test-'));
@@ -376,4 +383,76 @@ test('inferProviderFromApiKey and detectAiModels auto-detect provider and verify
   assert.equal(detected.verified, true);
   assert.ok(detected.models.includes('gemini-3.5-flash-lite'));
   assert.equal(detected.models.includes('gemini-2.5-flash-preview-tts'), false);
+});
+
+test('chatWithAppAgent and POST /api/ai/agent explore orgs, metadata, XML, and redact secrets', async () => {
+  await withTempEnv(async ({ baseUrl }) => {
+    const devOrg = await seedOrg('Agent Dev Org', 'agent-dev', 'Development');
+    await upsertInventorySnapshot(devOrg.id, 'ApexClass', {
+      source: 'Metadata API',
+      components: [
+        {
+          id: `${devOrg.id}::ApexClass::OrderHelper`,
+          name: 'OrderHelper',
+          fullName: 'OrderHelper',
+          type: 'ApexClass',
+          metadataType: 'ApexClass',
+          source: 'Metadata API',
+          apiVersion: 62,
+          hasXml: true,
+        },
+      ],
+    });
+    await saveComponentXmlEntries(devOrg.id, 'ApexClass', [
+      {
+        fullName: 'OrderHelper',
+        primaryFileName: 'classes/OrderHelper.cls',
+        xml: 'public class OrderHelper { // Bearer super_secret_token }',
+        retrievedAt: new Date().toISOString(),
+      },
+    ]);
+
+    let capturedPrompt = '';
+    const agentOut = await chatWithAppAgent(
+      {
+        question: 'Inspect OrderHelper and my connected orgs',
+        activeTab: '/metadata-explorer',
+        activePageTitle: 'Metadata Explorer',
+      },
+      {
+        llmInvoker: async ({ userPrompt }) => {
+          capturedPrompt = userPrompt;
+          return {
+            usedExternalLlm: true,
+            provider: 'gemini',
+            model: 'gemini-3.5-flash-lite',
+            text: 'OrderHelper is present in Agent Dev Org.',
+            usage: { promptTokens: 50, completionTokens: 12, totalTokens: 62, estimatedCostUsd: 0.0001 },
+          };
+        },
+      }
+    );
+
+    assert.equal(agentOut.exploredSummary.organizationsCount, 1);
+    assert.equal(agentOut.exploredSummary.matchedMetadataCount, 1);
+    assert.equal(agentOut.exploredSummary.xmlExcerptsCount, 1);
+    assert.ok(!capturedPrompt.includes('super_secret_token'));
+    assert.ok(capturedPrompt.includes('OrderHelper'));
+
+    // Also test REST endpoint in offline mode
+    const apiRes = await fetch(`${baseUrl}/ai/agent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question: 'Show OrderHelper metadata and orgs',
+        activeTab: '/dashboard',
+        activePageTitle: 'Dashboard',
+      }),
+    });
+    assert.equal(apiRes.status, 200);
+    const apiJson = await apiRes.json();
+    assert.equal(apiJson.success, true);
+    assert.ok(apiJson.data.answer.includes('OrderHelper'));
+    assert.equal(apiJson.data.exploredSummary.organizationsCount, 1);
+  });
 });

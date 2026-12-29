@@ -9,7 +9,6 @@ import {
   Rocket,
   Activity,
   ClipboardCheck,
-  Bot,
   History,
   Settings,
 } from 'lucide-react';
@@ -128,17 +127,9 @@ export const SIDEBAR_GROUPS = [
     ],
   },
   {
-    id: 'intelligence',
-    label: 'Intelligence & System',
+    id: 'system',
+    label: 'System',
     items: [
-      {
-        id: 'ai-assistant',
-        label: 'AI Assistant',
-        path: '/ai-assistant',
-        icon: Bot,
-        pageTitle: 'AI Assistant',
-        breadcrumb: ['Deploy Studio', 'Intelligence', 'AI Assistant'],
-      },
       {
         id: 'settings',
         label: 'Settings',

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
+import AiAgentSidebar from './AiAgentSidebar';
 import { useAppContext } from '../../context/AppContext';
 
 export default function AppLayout() {
@@ -34,11 +35,15 @@ export default function AppLayout() {
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <Header onOpenMobileNav={() => setMobileOpen(true)} />
 
-        <main ref={mainRef} className="flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1440px] px-4 py-5 sm:px-6">
-            <Outlet />
-          </div>
-        </main>
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto">
+            <div className="mx-auto w-full max-w-[1440px] px-4 py-5 sm:px-6">
+              <Outlet />
+            </div>
+          </main>
+
+          <AiAgentSidebar />
+        </div>
       </div>
     </div>
   );

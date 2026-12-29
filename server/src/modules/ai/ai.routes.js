@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  agentChatHandler,
   analyzeErrorsHandler,
   assistHandler,
   getAiUsageHandler,
@@ -7,6 +8,7 @@ import {
 
 const router = Router();
 
+router.post('/agent', agentChatHandler);
 router.post('/assist', assistHandler);
 router.post('/analyze-errors', analyzeErrorsHandler);
 router.get('/usage', getAiUsageHandler);

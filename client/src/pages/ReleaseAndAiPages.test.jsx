@@ -45,7 +45,7 @@ vi.mock('../services/settingsService', () => ({
   default: { getSettings: vi.fn(), updateSettings: vi.fn(), detectAiModels: vi.fn() },
 }));
 vi.mock('../services/aiService', () => ({
-  default: { assist: vi.fn(), analyzeErrors: vi.fn(), getUsage: vi.fn() },
+  default: { askAgent: vi.fn(), assist: vi.fn(), analyzeErrors: vi.fn(), getUsage: vi.fn() },
 }));
 
 function renderWithApp(ui) {
@@ -308,9 +308,19 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
     expect(await screen.findByText('Workspace settings saved securely.')).toBeInTheDocument();
   });
 
-  it('retains tab page state when switching between sidebar routes', async () => {
+  it('opens AI Agent in collapsible right sidebar, explores app questions, and retains tab state across route switches', async () => {
     const user = userEvent.setup();
-    aiService.getUsage.mockResolvedValue({ data: [] });
+    aiService.askAgent.mockResolvedValue({
+      data: {
+        answer: 'You have 1 connected org and 0 failed deployments.',
+        exploredSummary: {
+          organizationsCount: 1,
+          matchedMetadataCount: 2,
+          jobsCount: 0,
+        },
+        llm: { usedExternalLlm: true, provider: 'gemini', model: 'gemini-3.5-flash-lite' },
+      },
+    });
     settingsService.getSettings.mockResolvedValue({
       data: {
         defaultApiVersion: '62.0',
@@ -321,22 +331,56 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
     });
 
     render(
-      <MemoryRouter initialEntries={['/ai-assistant']}>
+      <MemoryRouter initialEntries={['/settings']}>
         <AppProvider>
           <AppRoutes />
         </AppProvider>
       </MemoryRouter>
     );
 
-    const errorInput = await screen.findByLabelText(/Paste Salesforce Error/i);
-    await user.type(errorInput, 'Keep this draft across tabs');
+    // AI Assistant is no longer a separate left sidebar tab
+    expect(screen.queryByRole('link', { name: 'AI Assistant' })).not.toBeInTheDocument();
 
-    // Switch to Settings tab via sidebar
+    // Edit Settings input before switching tabs
+    const apiVersionInput = await screen.findByLabelText(/Default API Version/i);
+    await user.clear(apiVersionInput);
+    await user.type(apiVersionInput, '64.0');
+
+    // Open collapsible right AI Agent sidebar via Header button
+    await user.click(screen.getByRole('button', { name: 'Toggle AI Agent sidebar' }));
+    expect(screen.getByText('Workspace AI Agent')).toBeInTheDocument();
+
+    // Ask the agent a question from Settings tab
+    await user.type(
+      screen.getByLabelText('Ask Workspace AI Agent'),
+      'What orgs are connected?'
+    );
+    await user.click(screen.getByRole('button', { name: 'Ask' }));
+
+    await waitFor(() => {
+      expect(aiService.askAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          question: 'What orgs are connected?',
+          activeTab: '/settings',
+        })
+      );
+    });
+    expect(
+      await screen.findByText('You have 1 connected org and 0 failed deployments.')
+    ).toBeInTheDocument();
+
+    // Switch to Dashboard tab and back to Settings — both Settings draft AND right AI Agent chat stay intact
+    await user.click(screen.getByRole('link', { name: 'Dashboard' }));
+    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
+    expect(
+      screen.getByText('You have 1 connected org and 0 failed deployments.')
+    ).toBeInTheDocument();
+
     await user.click(screen.getByRole('link', { name: 'Settings' }));
-    expect(await screen.findByLabelText(/Default API Version/i)).toHaveValue('62.0');
+    expect(screen.getByLabelText(/Default API Version/i)).toHaveValue('64.0');
 
-    // Switch back to AI Assistant tab and confirm typed text is still preserved
-    await user.click(screen.getByRole('link', { name: 'AI Assistant' }));
-    expect(screen.getByLabelText(/Paste Salesforce Error/i)).toHaveValue('Keep this draft across tabs');
+    // Collapse right AI Agent sidebar cleanly
+    await user.click(screen.getByRole('button', { name: 'Collapse AI Agent sidebar' }));
+    expect(screen.queryByText('Workspace AI Agent')).not.toBeInTheDocument();
   });
 });

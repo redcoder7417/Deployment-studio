@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   Activity,
   AlertCircle,
@@ -14,9 +13,10 @@ import FilterDropdown from '../../components/common/FilterDropdown';
 import DataTable from '../../components/common/DataTable';
 import StatusBadge from '../../components/common/StatusBadge';
 import LoadingState from '../../components/common/LoadingState';
+import { useAppContext } from '../../context/AppContext';
 
 export default function ProcessMonitorPage() {
-  const navigate = useNavigate();
+  const { openAiAgent } = useAppContext();
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('');
@@ -288,7 +288,12 @@ export default function ProcessMonitorPage() {
                       </h4>
                       <button
                         type="button"
-                        onClick={() => navigate(`/ai-assistant?jobId=${selectedJob.jobId}`)}
+                        onClick={() =>
+                          openAiAgent({
+                            jobId: selectedJob.jobId,
+                            question: `Analyze component failures for "${selectedJob.deploymentName}" (${selectedJob.jobId}) and explain fixes.`,
+                          })
+                        }
                         className="text-xs font-medium text-[#2563EB] hover:underline"
                       >
                         Analyze Errors →

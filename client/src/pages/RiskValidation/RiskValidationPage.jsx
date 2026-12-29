@@ -24,8 +24,13 @@ import EmptyState from '../../components/common/EmptyState';
 
 export default function RiskValidationPage() {
   const navigate = useNavigate();
-  const { organizations, orgsLoading, backendConnected, packageDraft } =
-    useAppContext();
+  const {
+    organizations,
+    orgsLoading,
+    backendConnected,
+    packageDraft,
+    openAiAgent,
+  } = useAppContext();
 
   const connectedOrgs = useMemo(
     () => organizations.filter((o) => o.connectionStatus === 'Connected'),
@@ -431,7 +436,12 @@ export default function RiskValidationPage() {
                   <span>{validationJob.errorMessage}</span>
                   <button
                     type="button"
-                    onClick={() => navigate(`/ai-assistant?jobId=${validationJob.jobId}`)}
+                    onClick={() =>
+                      openAiAgent({
+                        jobId: validationJob.jobId,
+                        question: `Diagnose validation errors for "${validationJob.deploymentName}" (${validationJob.jobId}) and explain fixes.`,
+                      })
+                    }
                     className="shrink-0 font-semibold text-red-900 underline"
                   >
                     Diagnose with AI →

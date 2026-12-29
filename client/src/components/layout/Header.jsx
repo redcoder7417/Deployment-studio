@@ -13,6 +13,7 @@ import {
   Building2,
   ClipboardCheck,
   Info,
+  Bot,
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import { getRouteMeta } from '../../utils/navigation';
@@ -28,6 +29,8 @@ export default function Header({ onOpenMobileNav }) {
   const {
     organizations,
     deployments,
+    aiAgentOpen,
+    toggleAiAgent,
     globalSearch,
     setGlobalSearch,
     activeEnvironment,
@@ -327,6 +330,22 @@ export default function Header({ onOpenMobileNav }) {
             </div>
           )}
         </div>
+
+        {/* AI Agent Right Sidebar Toggle */}
+        <button
+          type="button"
+          onClick={toggleAiAgent}
+          aria-label="Toggle AI Agent sidebar"
+          aria-expanded={aiAgentOpen}
+          className={`flex h-8 items-center gap-1.5 rounded border px-2.5 text-xs font-medium transition-colors ${
+            aiAgentOpen
+              ? 'border-[#2563EB] bg-[#2563EB] text-white'
+              : 'border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+          }`}
+        >
+          <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="hidden sm:inline">AI Agent</span>
+        </button>
 
         {/* Help */}
         <div ref={helpRef} className="relative">
