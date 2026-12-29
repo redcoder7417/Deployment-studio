@@ -13,7 +13,6 @@ import {
   Building2,
   ClipboardCheck,
   Info,
-  LogOut,
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import { getRouteMeta } from '../../utils/navigation';
@@ -27,8 +26,6 @@ export default function Header({ onOpenMobileNav }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const {
-    authUser,
-    logoutUser,
     organizations,
     deployments,
     globalSearch,
@@ -37,14 +34,8 @@ export default function Header({ onOpenMobileNav }) {
     setActiveEnvironment,
   } = useAppContext();
 
-  const displayName = authUser?.fullName || authUser?.username || 'Authorized User';
-  const usernameLabel = authUser?.username ? `@${authUser.username}` : 'Normal User Session';
-  const initials = displayName
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0].toUpperCase())
-    .join('') || 'DS';
+  const displayName = 'Local Workspace';
+  const initials = 'DS';
 
   const routeMeta = getRouteMeta(pathname);
 
@@ -394,12 +385,10 @@ export default function Header({ onOpenMobileNav }) {
             <div className="absolute right-0 z-30 mt-1.5 w-60 rounded border border-[#E2E8F0] bg-white shadow-md">
               <div className="border-b border-[#E2E8F0] px-3.5 py-2.5">
                 <div className="text-xs font-semibold text-slate-900">
-                  {displayName}
+                  Deploy Studio
                 </div>
                 <div className="text-[11px] text-slate-500">
-                  {authUser?.isLocalStandalone
-                    ? 'Standalone Local Workspace'
-                    : `${usernameLabel} • Standard User`}
+                  Standalone Local Workspace
                 </div>
               </div>
               <div className="p-1">
@@ -426,23 +415,8 @@ export default function Header({ onOpenMobileNav }) {
                   Platform Settings
                 </button>
               </div>
-              <div className="border-t border-[#E2E8F0] bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
-                <span className="text-[11px] text-slate-500">
-                  {authUser?.isLocalStandalone ? 'Open-access mode' : 'Authorized session'}
-                </span>
-                {!authUser?.isLocalStandalone && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setOpenMenu(null);
-                      await logoutUser();
-                    }}
-                    className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50"
-                  >
-                    <LogOut className="h-3 w-3" aria-hidden="true" />
-                    Sign Out
-                  </button>
-                )}
+              <div className="border-t border-[#E2E8F0] bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
+                Standalone local mode • Credentials encrypted locally
               </div>
             </div>
           )}

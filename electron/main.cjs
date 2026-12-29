@@ -100,7 +100,6 @@ async function startBackendProcess() {
     CLIENT_URL: `http://localhost:${serverPort}`,
     CLIENT_DIST_PATH: clientDistPath,
     DEPLOY_STUDIO_DATA_DIR: userDataDir,
-    AUTH_REQUIRED: process.env.AUTH_REQUIRED || 'false',
   };
 
   let stderrTail = '';

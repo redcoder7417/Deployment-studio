@@ -27,10 +27,6 @@ const env = {
     process.env.SF_CALLBACK_URL ||
     'http://localhost:5000/api/organizations/oauth/callback',
   sfApiVersion: process.env.SF_API_VERSION || '62.0',
-  adminAuthUrl: (process.env.ADMIN_AUTH_URL || 'http://localhost:6100').replace(/\/+$/, ''),
-  internalServiceSecret:
-    process.env.INTERNAL_SERVICE_SECRET || 'ds-internal-dev-secret-change-me',
-  authRequired: process.env.AUTH_REQUIRED === 'true',
   dataFilePath: path.join(dataDir, 'organizations.json'),
   dbFilePath: path.join(dataDir, 'deploy-studio.db'),
 };

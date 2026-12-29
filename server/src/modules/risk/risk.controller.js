@@ -1,4 +1,3 @@
-import { syncUserDataToAdminServer } from '../../services/adminAuthClient.js';
 import {
   analyzePackageRisk,
   getRiskAssessment,
@@ -8,13 +7,6 @@ import {
 export async function analyzeRiskHandler(req, res, next) {
   try {
     const result = await analyzePackageRisk(req.body);
-    syncUserDataToAdminServer({
-      userId: req.user?.userId,
-      entityType: 'risk_assessment',
-      entityId: result.assessmentId,
-      title: `${result.packageName || 'Draft'} (${result.riskLevel} Risk: ${result.riskScore})`,
-      payload: { riskScore: result.riskScore, riskLevel: result.riskLevel },
-    });
     res.status(201).json({ success: true, data: result });
   } catch (error) {
     next(error);

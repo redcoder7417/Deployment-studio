@@ -7,19 +7,12 @@ import {
 } from 'react';
 import organizationService from '../services/organizationService';
 import deploymentService from '../services/deploymentService';
-import authService from '../services/authService';
 
 const AppContext = createContext(null);
 
 export function AppProvider({ children }) {
-  const [authUser, setAuthUser] = useState(null);
-  const [authLoading, setAuthLoading] = useState(
-    () => import.meta.env.MODE !== 'test' || Boolean(authService.getStoredToken?.())
-  );
   const [organizations, setOrganizations] = useState([]);
-  const [orgsLoading, setOrgsLoading] = useState(() =>
-    Boolean(import.meta.env.MODE === 'test' || authService.getStoredToken())
-  );
+  const [orgsLoading, setOrgsLoading] = useState(true);
   const [orgsError, setOrgsError] = useState('');
   const [oauthConfigured, setOauthConfigured] = useState(false);
   const [backendConnected, setBackendConnected] = useState(false);
@@ -178,75 +171,9 @@ export function AppProvider({ children }) {
     }
   }, [refreshDeployments]);
 
-  const loginUser = useCallback(async (username, password) => {
-    const data = await authService.login(username, password);
-    setAuthUser(data.user);
-    return data.user;
-  }, []);
-
-  const logoutUser = useCallback(async () => {
-    await authService.logout();
-    setAuthUser(null);
-    setOrganizations([]);
-    setDeployments([]);
-  }, []);
-
   useEffect(() => {
-    let active = true;
-
-    async function initSession() {
-      try {
-        const status = authService.getAuthStatus
-          ? await authService.getAuthStatus()
-          : { authRequired: true };
-
-        if (!status?.authRequired) {
-          if (active) {
-            setAuthUser({
-              userId: 'local-user',
-              username: 'local',
-              fullName: 'Local Workspace',
-              role: 'user',
-              isLocalStandalone: true,
-            });
-            setAuthLoading(false);
-          }
-          return;
-        }
-
-        const token = authService.getStoredToken();
-        if (token) {
-          const user = await authService.getMe();
-          if (active) setAuthUser(user);
-        }
-      } catch {
-        authService.setStoredToken(null);
-        if (active) setAuthUser(null);
-      } finally {
-        if (active) setAuthLoading(false);
-      }
-    }
-
-    initSession();
-
-    const handleUnauthorized = () => {
-      if (active) {
-        setAuthUser(null);
-        setAuthLoading(false);
-      }
-    };
-    window.addEventListener('ds-auth-unauthorized', handleUnauthorized);
-    return () => {
-      active = false;
-      window.removeEventListener('ds-auth-unauthorized', handleUnauthorized);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (import.meta.env.MODE === 'test' || authUser) {
-      fetchOrganizations();
-    }
-  }, [authUser, fetchOrganizations]);
+    fetchOrganizations();
+  }, [fetchOrganizations]);
 
   const initOAuthConnection = async (payload) => {
     return organizationService.initOAuth(payload);
@@ -296,10 +223,6 @@ export function AppProvider({ children }) {
   return (
     <AppContext.Provider
       value={{
-        authUser,
-        authLoading,
-        loginUser,
-        logoutUser,
         organizations,
         orgsLoading,
         orgsError,

@@ -1,4 +1,3 @@
-import { syncUserDataToAdminServer } from '../../services/adminAuthClient.js';
 import {
   buildPackageFromComparison,
   buildPackageManifest,
@@ -61,13 +60,6 @@ export async function listPackagesHandler(req, res, next) {
 export async function createPackageHandler(req, res, next) {
   try {
     const pkg = await saveNewPackage(req.body);
-    syncUserDataToAdminServer({
-      userId: req.user?.userId,
-      entityType: 'package',
-      entityId: pkg.packageId,
-      title: `${pkg.name} (v${pkg.currentVersion})`,
-      payload: { componentCount: pkg.componentCount, apiVersion: pkg.apiVersion },
-    });
     res.status(201).json({
       success: true,
       data: pkg,
@@ -93,13 +85,6 @@ export async function getPackageHandler(req, res, next) {
 export async function updatePackageHandler(req, res, next) {
   try {
     const pkg = await editSavedPackage(req.params.packageId, req.body);
-    syncUserDataToAdminServer({
-      userId: req.user?.userId,
-      entityType: 'package',
-      entityId: pkg.packageId,
-      title: `${pkg.name} (v${pkg.currentVersion})`,
-      payload: { componentCount: pkg.componentCount, apiVersion: pkg.apiVersion },
-    });
     res.json({
       success: true,
       data: pkg,

@@ -1,4 +1,3 @@
-import { syncUserDataToAdminServer } from '../../services/adminAuthClient.js';
 import {
   analyzeDependencies,
   getDependencyAnalysis,
@@ -10,13 +9,6 @@ import {
 export async function analyzeDependenciesHandler(req, res, next) {
   try {
     const result = await analyzeDependencies(req.body);
-    syncUserDataToAdminServer({
-      userId: req.user?.userId,
-      entityType: 'dependency_analysis',
-      entityId: result.analysisId,
-      title: `${result.packageName || 'Draft'} (${result.sourceOrg?.name || ''})`,
-      payload: result.summary || {},
-    });
     res.status(201).json({
       success: true,
       data: result,

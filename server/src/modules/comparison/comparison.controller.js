@@ -1,4 +1,3 @@
-import { syncUserDataToAdminServer } from '../../services/adminAuthClient.js';
 import {
   compareComponentDetail,
   exportComparisonData,
@@ -11,13 +10,6 @@ import {
 export async function runComparisonHandler(req, res, next) {
   try {
     const result = await runOrgComparison(req.body);
-    syncUserDataToAdminServer({
-      userId: req.user?.userId,
-      entityType: 'comparison',
-      entityId: result.comparisonId,
-      title: `${result.sourceOrg?.name || ''} → ${result.targetOrg?.name || ''}`,
-      payload: result.summary || {},
-    });
     res.status(201).json({
       success: true,
       data: result,

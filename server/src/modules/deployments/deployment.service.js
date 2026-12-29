@@ -6,11 +6,6 @@ import {
   startDeploy,
 } from '../../integrations/salesforce/metadataApi.client.js';
 import { findOrganizationByIdRaw } from '../../services/organizationStore.js';
-import {
-  checkUserDeploymentCredit,
-  deductDeploymentCredit,
-  syncUserDataToAdminServer,
-} from '../../services/adminAuthClient.js';
 import { withOrgAuthRetry } from '../../services/salesforceAuthService.js';
 import { AppError } from '../../utils/AppError.js';
 import { getDeploymentPackageById } from '../packages/package.store.js';
@@ -51,7 +46,6 @@ function summarizeDeployError(statusRes) {
 
 async function executeDeploymentLifecycle({
   jobId,
-  user,
   deploymentName,
   targetOrgName,
   sourceOrgId,
@@ -68,8 +62,6 @@ async function executeDeploymentLifecycle({
   retrieveZipFn,
   startDeployFn,
   checkDeployStatusFn,
-  deductCreditFn,
-  syncUserDataFn,
   pollIntervalMs,
   maxPolls,
 }) {
@@ -242,30 +234,6 @@ async function executeDeploymentLifecycle({
       finalOk ? 'info' : 'error'
     );
 
-    // Deduct exactly 1 credit ONLY after Salesforce confirms a real deployment succeeded
-    if (!checkOnly && finalOk && user?.userId && user.userId !== 'test-user') {
-      try {
-        await deductCreditFn({
-          userId: user.userId,
-          jobId,
-          deploymentName,
-          targetOrgName,
-        });
-        await appendDeploymentEvent(
-          jobId,
-          'Credit Deducted',
-          '1 deployment credit deducted for successful deployment.'
-        );
-      } catch (creditErr) {
-        await appendDeploymentEvent(
-          jobId,
-          'Credit Sync Warning',
-          `Deployment succeeded on Salesforce; credit ledger update note: ${creditErr.message}`,
-          'warning'
-        );
-      }
-    }
-
     const updatedJob = await updateDeploymentJob(jobId, {
       status: finalOk ? 'Succeeded' : 'Failed',
       currentStage: finalOk ? 'Completed' : 'Failed',
@@ -295,23 +263,6 @@ async function executeDeploymentLifecycle({
         codeCoverageWarnings: lastStatus.codeCoverageWarnings,
       },
     });
-
-    if (user?.userId && user.userId !== 'test-user' && updatedJob) {
-      syncUserDataFn({
-        userId: user.userId,
-        entityType: 'deployment',
-        entityId: updatedJob.jobId,
-        title: updatedJob.deploymentName,
-        payload: {
-          sfAsyncId: updatedJob.sfAsyncId,
-          operationType: updatedJob.operationType,
-          status: updatedJob.status,
-          targetOrg: updatedJob.targetOrg?.name,
-          componentCount: updatedJob.componentCount,
-          completedAt: updatedJob.completedAt,
-        },
-      }).catch(() => {});
-    }
 
     return updatedJob;
   } catch (err) {
@@ -351,14 +302,10 @@ async function executeDeploymentLifecycle({
 export async function startValidationOrDeployment(
   body = {},
   {
-    user = null,
     authRunner = withOrgAuthRetry,
     retrieveZipFn = retrievePackageZip,
     startDeployFn = startDeploy,
     checkDeployStatusFn = checkDeployStatus,
-    checkCreditFn = checkUserDeploymentCredit,
-    deductCreditFn = deductDeploymentCredit,
-    syncUserDataFn = syncUserDataToAdminServer,
     pollIntervalMs = 2000,
     maxPolls = 45,
   } = {}
@@ -373,18 +320,6 @@ export async function startValidationOrDeployment(
       400,
       'DEPLOY_CONFIRMATION_REQUIRED'
     );
-  }
-
-  // Enforce pre-flight credit eligibility ONLY on real deployments (never on validations)
-  if (!checkOnly && user?.userId && user.userId !== 'test-user') {
-    const creditCheck = await checkCreditFn(user.userId);
-    if (!creditCheck?.allowed) {
-      throw new AppError(
-        'Deployment blocked: insufficient deployment credits on your account. Contact your administrator.',
-        402,
-        creditCheck?.reason || 'INSUFFICIENT_CREDITS'
-      );
-    }
   }
 
   let packageId = body.packageId || null;
@@ -485,28 +420,11 @@ export async function startValidationOrDeployment(
     rollbackOnError: body.rollbackOnError !== false,
     ignoreWarnings: Boolean(body.ignoreWarnings),
     components,
-    initiatedBy:
-      user?.fullName || user?.username || body.initiatedBy || 'Deploy Studio User',
+    initiatedBy: body.initiatedBy || 'Deploy Studio User',
   });
-
-  if (user?.userId && user.userId !== 'test-user') {
-    syncUserDataFn({
-      userId: user.userId,
-      entityType: 'deployment',
-      entityId: job.jobId,
-      title: job.deploymentName,
-      payload: {
-        operationType: job.operationType,
-        status: job.status,
-        targetOrg: targetOrg.name,
-        componentCount: components.length,
-      },
-    }).catch(() => {});
-  }
 
   const runnerPromise = executeDeploymentLifecycle({
     jobId: job.jobId,
-    user,
     deploymentName,
     targetOrgName: targetOrg.name,
     sourceOrgId,
@@ -523,8 +441,6 @@ export async function startValidationOrDeployment(
     retrieveZipFn,
     startDeployFn,
     checkDeployStatusFn,
-    deductCreditFn,
-    syncUserDataFn,
     pollIntervalMs,
     maxPolls,
   });

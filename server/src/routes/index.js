@@ -1,7 +1,5 @@
 import { Router } from 'express';
-import env, { isOAuthConfigured } from '../config/env.js';
-import { requireAuth } from '../middleware/requireAuth.js';
-import authRoutes from '../modules/auth/auth.routes.js';
+import { isOAuthConfigured } from '../config/env.js';
 import organizationRoutes from './organizationRoutes.js';
 import {
   checkMetadataAvailabilityHandler,
@@ -23,14 +21,11 @@ router.get('/health', (req, res) => {
     success: true,
     service: 'deploy-studio-server',
     status: 'ok',
-    authRequired: env.authRequired,
     oauthConfigured: isOAuthConfigured(),
     timestamp: new Date().toISOString(),
   });
 });
 
-router.use(requireAuth);
-router.use('/auth', authRoutes);
 router.use('/organizations', organizationRoutes);
 router.get('/metadata/catalog', getMetadataCatalogHandler);
 router.post('/metadata/availability', checkMetadataAvailabilityHandler);

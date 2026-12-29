@@ -9,9 +9,7 @@ import {
 
 export async function startDeploymentHandler(req, res, next) {
   try {
-    const job = await startValidationOrDeployment(req.body, {
-      user: req.user || null,
-    });
+    const job = await startValidationOrDeployment(req.body);
     res.status(201).json({ success: true, data: job });
   } catch (error) {
     next(error);
