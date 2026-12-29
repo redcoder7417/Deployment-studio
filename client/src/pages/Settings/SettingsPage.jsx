@@ -50,7 +50,7 @@ export default function SettingsPage() {
   });
 
   const [form, setForm] = useState({
-    defaultApiVersion: '62.0',
+    defaultApiVersion: '65.0',
     defaultTestLevel: 'NoTestRun',
     rollbackOnError: true,
     requireValidationBeforeProd: true,

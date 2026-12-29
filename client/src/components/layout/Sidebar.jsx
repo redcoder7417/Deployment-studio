@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
+import { useAppContext } from '../../context/AppContext';
 import { SIDEBAR_GROUPS } from '../../utils/navigation';
 import logoMark from '../../assets/deploy-studio-mark.svg';
 
@@ -9,6 +10,7 @@ export default function Sidebar({
   mobileOpen,
   onCloseMobile,
 }) {
+  const { workspaceApiVersion } = useAppContext();
   return (
     <>
       {mobileOpen && (
@@ -128,7 +130,7 @@ export default function Sidebar({
               <span className="flex items-center gap-2 min-w-0">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#0F766E] shadow-xs shadow-[#0F766E]/50" />
                 <span className="truncate font-mono text-[11px] text-[#434655]">
-                  SFDC API v62.0
+                  SFDC API v{workspaceApiVersion || '65.0'}
                 </span>
               </span>
             )}

@@ -56,6 +56,13 @@ export function sanitizeOrganization(org) {
     lastConnected: org.lastConnected,
     lastTestedAt: org.lastTestedAt || null,
     lastError: org.lastError || null,
+    detectedApiVersion: org.detectedApiVersion || null,
+    supportedApiVersions: Array.isArray(org.supportedApiVersions)
+      ? org.supportedApiVersions
+      : [],
+    apiVersionOverride: org.apiVersionOverride || null,
+    effectiveApiVersion:
+      org.apiVersionOverride || org.detectedApiVersion || null,
     hasRefreshToken: Boolean(org.encryptedRefreshToken),
     createdAt: org.createdAt,
     updatedAt: org.updatedAt,
@@ -96,6 +103,11 @@ export async function createOrganizationRecord(payload) {
     lastConnected: now.slice(0, 16).replace('T', ' '),
     lastTestedAt: now,
     lastError: null,
+    detectedApiVersion: payload.detectedApiVersion || null,
+    supportedApiVersions: Array.isArray(payload.supportedApiVersions)
+      ? payload.supportedApiVersions
+      : [],
+    apiVersionOverride: payload.apiVersionOverride || null,
     oauthClientId: payload.oauthClientId || null,
     encryptedClientSecret: payload.encryptedClientSecret || null,
     encryptedAccessToken: payload.encryptedAccessToken || null,

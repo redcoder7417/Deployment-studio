@@ -14,6 +14,9 @@ import {
 } from '../services/api';
 import organizationService from '../services/organizationService';
 import deploymentService from '../services/deploymentService';
+import settingsService from '../services/settingsService';
+
+const DEFAULT_FALLBACK_API_VERSION = '65.0';
 
 const AppContext = createContext(null);
 
@@ -33,13 +36,17 @@ export function AppProvider({ children }) {
   const [activeEnvironment, setActiveEnvironment] = useState('Local Workspace');
   const [activeOperations, setActiveOperations] = useState([]);
   const operationControllersRef = useRef(new Map());
+  const [workspaceDefaultApiVersion, setWorkspaceDefaultApiVersion] = useState(
+    DEFAULT_FALLBACK_API_VERSION
+  );
+  const userChangedApiVersionRef = useRef(false);
 
   const [packageDraft, setPackageDraft] = useState({
     packageId: null,
     name: '',
     description: '',
     currentVersion: null,
-    apiVersion: '62.0',
+    apiVersion: DEFAULT_FALLBACK_API_VERSION,
     sourceOrgId: '',
     targetOrgId: '',
     components: [],
@@ -107,34 +114,42 @@ export function AppProvider({ children }) {
   }, []);
 
   const resetPackageDraft = useCallback(() => {
+    userChangedApiVersionRef.current = false;
     setPackageDraft({
       packageId: null,
       name: '',
       description: '',
       currentVersion: null,
-      apiVersion: '62.0',
+      apiVersion: workspaceDefaultApiVersion || DEFAULT_FALLBACK_API_VERSION,
       sourceOrgId: '',
       targetOrgId: '',
       components: [],
     });
-  }, []);
+  }, [workspaceDefaultApiVersion]);
 
-  const loadSavedPackage = useCallback((pkg) => {
-    setPackageDraft({
-      packageId: pkg.packageId || null,
-      name: pkg.name || '',
-      description: pkg.description || '',
-      currentVersion: pkg.currentVersion || null,
-      apiVersion: pkg.apiVersion || '62.0',
-      sourceOrgId: pkg.sourceOrgId || '',
-      targetOrgId: pkg.targetOrgId || '',
-      components: (pkg.components || []).map((c) => ({
-        metadataType: c.metadataType,
-        fullName: c.fullName,
-        sourceOrigin: pkg.name ? `Package: ${pkg.name}` : 'Saved Package',
-      })),
-    });
-  }, []);
+  const loadSavedPackage = useCallback(
+    (pkg) => {
+      userChangedApiVersionRef.current = Boolean(pkg.apiVersion);
+      setPackageDraft({
+        packageId: pkg.packageId || null,
+        name: pkg.name || '',
+        description: pkg.description || '',
+        currentVersion: pkg.currentVersion || null,
+        apiVersion:
+          pkg.apiVersion ||
+          workspaceDefaultApiVersion ||
+          DEFAULT_FALLBACK_API_VERSION,
+        sourceOrgId: pkg.sourceOrgId || '',
+        targetOrgId: pkg.targetOrgId || '',
+        components: (pkg.components || []).map((c) => ({
+          metadataType: c.metadataType,
+          fullName: c.fullName,
+          sourceOrigin: pkg.name ? `Package: ${pkg.name}` : 'Saved Package',
+        })),
+      });
+    },
+    [workspaceDefaultApiVersion]
+  );
 
   const setPackageAssociations = useCallback(({ sourceOrgId, targetOrgId }) => {
     setPackageDraft((prev) => ({
@@ -145,6 +160,7 @@ export function AppProvider({ children }) {
   }, []);
 
   const setPackageApiVersion = useCallback((apiVersion) => {
+    userChangedApiVersionRef.current = true;
     setPackageDraft((prev) => ({
       ...prev,
       apiVersion,
@@ -168,10 +184,28 @@ export function AppProvider({ children }) {
     setOrgsError('');
     try {
       const data = await organizationService.getAll();
-      setOrganizations(data.organizations || []);
+      const orgList = data.organizations || [];
+      setOrganizations(orgList);
       setOauthConfigured(Boolean(data.oauthConfigured));
       setBackendConnected(true);
       refreshDeployments();
+      settingsService
+        .getSettings?.()
+        ?.then((res) => {
+          const defaultVer = res?.data?.defaultApiVersion;
+          if (defaultVer) {
+            setWorkspaceDefaultApiVersion(defaultVer);
+          }
+        })
+        .catch(() => {});
+      const detectedOrgVersion = orgList.find(
+        (o) => o.connectionStatus === 'Connected' && o.effectiveApiVersion
+      )?.effectiveApiVersion;
+      if (detectedOrgVersion && !userChangedApiVersionRef.current) {
+        setPackageDraft((prev) =>
+          prev.packageId ? prev : { ...prev, apiVersion: detectedOrgVersion }
+        );
+      }
     } catch (error) {
       setBackendConnected(false);
       setOrgsError(
@@ -391,10 +425,27 @@ export function AppProvider({ children }) {
     return data.organization;
   };
 
+  const updateOrganizationApiVersion = async (orgId, apiVersionOverride) => {
+    const data = await organizationService.update(orgId, {
+      apiVersionOverride: apiVersionOverride || null,
+    });
+    if (data.organization) {
+      setOrganizations((prev) =>
+        prev.map((org) => (org.id === orgId ? data.organization : org))
+      );
+    }
+    return data.organization;
+  };
+
   const removeOrganization = async (orgId) => {
     await organizationService.remove(orgId);
     setOrganizations((prev) => prev.filter((org) => org.id !== orgId));
   };
+
+  const workspaceApiVersion =
+    organizations.find(
+      (o) => o.connectionStatus === 'Connected' && o.effectiveApiVersion
+    )?.effectiveApiVersion || workspaceDefaultApiVersion;
 
   const toggleSidebar = () => {
     setSidebarCollapsed((prev) => !prev);
@@ -444,7 +495,9 @@ export function AppProvider({ children }) {
         connectWithSfdx,
         testOrganizationConnection,
         disconnectOrganization,
+        updateOrganizationApiVersion,
         removeOrganization,
+        workspaceApiVersion,
         activeOperations,
         registerOperation,
         updateOperation,

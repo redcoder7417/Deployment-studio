@@ -13,6 +13,7 @@ import {
   Activity,
   Key,
   ShieldCheck,
+  SlidersHorizontal,
   Terminal,
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
@@ -55,6 +56,7 @@ export default function OrganizationsPage() {
     connectWithSfdx,
     testOrganizationConnection,
     disconnectOrganization,
+    updateOrganizationApiVersion,
     removeOrganization,
   } = useAppContext();
 
@@ -69,6 +71,10 @@ export default function OrganizationsPage() {
 
   const [testingOrgId, setTestingOrgId] = useState(null);
   const [feedback, setFeedback] = useState(null); // { type: 'success' | 'error', text: string }
+  const [apiModalOrg, setApiModalOrg] = useState(null);
+  const [apiOverrideInput, setApiOverrideInput] = useState('');
+  const [apiOverrideError, setApiOverrideError] = useState('');
+  const [apiSaving, setApiSaving] = useState(false);
 
   // Handle OAuth redirect callback query params
   useEffect(() => {
@@ -269,9 +275,15 @@ export default function OrganizationsPage() {
       render: (row) => (
         <div>
           <div className="font-medium text-slate-900">{row.name}</div>
-          <div className="text-[11px] text-slate-500">
-            {row.connectionMethod}
-            {row.organizationId ? ` • ${row.organizationId}` : ''}
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+            <span>{row.connectionMethod}</span>
+            {row.organizationId && <span>• {row.organizationId}</span>}
+            {(row.effectiveApiVersion || row.detectedApiVersion) && (
+              <span className="rounded bg-[#EDEDF9] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#182D63]">
+                API v{row.effectiveApiVersion || row.detectedApiVersion}
+                {row.apiVersionOverride ? ' (Override)' : ' (Auto)'}
+              </span>
+            )}
           </div>
         </div>
       ),
@@ -353,6 +365,19 @@ export default function OrganizationsPage() {
             >
               <FolderSearch className="h-3.5 w-3.5" aria-hidden="true" />
               Explore
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setApiModalOrg(row);
+                setApiOverrideInput(row.apiVersionOverride || '');
+                setApiOverrideError('');
+              }}
+              title="Configure organization Salesforce API version override"
+              className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-[#C3C6D7]/70 bg-white px-2 text-xs font-medium text-[#434655] hover:border-[#004AC6]/40 hover:text-[#191B23]"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              API v{row.effectiveApiVersion || 'Auto'}
             </button>
             {row.connectionStatus === 'Connected' && (
               <button
@@ -788,6 +813,101 @@ export default function OrganizationsPage() {
             </div>
           )}
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(apiModalOrg)}
+        onClose={() => setApiModalOrg(null)}
+        title={`Salesforce API Version — ${apiModalOrg?.name || ''}`}
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setApiModalOrg(null)}
+              className="stitch-btn-secondary text-xs"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={apiSaving}
+              onClick={async () => {
+                if (!apiModalOrg) return;
+                setApiSaving(true);
+                setApiOverrideError('');
+                try {
+                  const updated = await updateOrganizationApiVersion(
+                    apiModalOrg.id,
+                    apiOverrideInput.trim() || null
+                  );
+                  setFeedback({
+                    type: 'success',
+                    text: updated?.apiVersionOverride
+                      ? `Set API version override for "${apiModalOrg.name}" to v${updated.apiVersionOverride}.`
+                      : `Reverted "${apiModalOrg.name}" to auto-detected API version${updated?.detectedApiVersion ? ` (v${updated.detectedApiVersion})` : ''}.`,
+                  });
+                  setApiModalOrg(null);
+                } catch (err) {
+                  setApiOverrideError(err.message || 'Failed to update API version override.');
+                } finally {
+                  setApiSaving(false);
+                }
+              }}
+              className="stitch-btn-primary text-xs"
+            >
+              {apiSaving ? 'Saving...' : 'Save Version'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs text-slate-700">
+          <div className="rounded-[12px] border border-[#C3C6D7]/70 bg-[#F3F3FE]/85 p-3">
+            <div>
+              <strong>Auto-Detected Latest Version:</strong>{' '}
+              {apiModalOrg?.detectedApiVersion
+                ? `v${apiModalOrg.detectedApiVersion}`
+                : 'Not yet detected (run Test)'}
+            </div>
+            {Array.isArray(apiModalOrg?.supportedApiVersions) &&
+              apiModalOrg.supportedApiVersions.length > 0 && (
+                <div className="mt-1 text-[11px] text-slate-500">
+                  Org supports up to v{apiModalOrg.supportedApiVersions[0]} (
+                  {apiModalOrg.supportedApiVersions.slice(0, 5).join(', ')}…)
+                </div>
+              )}
+          </div>
+
+          {apiOverrideError && (
+            <div
+              role="alert"
+              className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
+              {apiOverrideError}
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="org-api-override"
+              className="mb-1 block text-xs font-medium text-slate-700"
+            >
+              Manual Override (leave blank for Auto-Detect)
+            </label>
+            <input
+              id="org-api-override"
+              type="text"
+              value={apiOverrideInput}
+              onChange={(e) => setApiOverrideInput(e.target.value)}
+              placeholder={
+                apiModalOrg?.detectedApiVersion
+                  ? `Auto (${apiModalOrg.detectedApiVersion})`
+                  : 'e.g. 65.0'
+              }
+              className="h-9 w-full rounded border border-[#E2E8F0] px-3 font-mono text-xs text-slate-800 focus:border-[#2563EB] focus:outline-none"
+            />
+          </div>
+        </div>
       </Modal>
     </div>
   );

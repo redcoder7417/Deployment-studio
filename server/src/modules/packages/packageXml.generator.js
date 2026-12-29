@@ -1,10 +1,11 @@
+import env from '../../config/env.js';
 import { escapeXml } from '../../integrations/salesforce/salesforceXml.service.js';
 
 /**
  * Generates a valid Salesforce Metadata API package.xml manifest
  * with deterministic grouping and alphabetical sorting.
  */
-export function generatePackageXml({ components = [], apiVersion = '62.0' }) {
+export function generatePackageXml({ components = [], apiVersion = env.sfApiVersion }) {
   const grouped = new Map();
 
   for (const item of components) {

@@ -307,3 +307,29 @@ test('Electron preload boundary exposes no encryption APIs or master key', () =>
   );
   assert.equal(/encrypt|decrypt|safeStorage|masterKey|device-key/i.test(preloadSrc), false);
 });
+
+const {
+  isLocalAppOriginUrl,
+  isSafeExternalHttpsUrl,
+} = require('../../electron/securityUtils.cjs');
+
+test('Phase 2.5: Electron main removes unconditional no-sandbox and restricts openExternal to safe https URLs', () => {
+  const mainSrc = fs.readFileSync(
+    path.resolve(process.cwd(), '../electron/main.cjs'),
+    'utf8'
+  );
+  // Must not unconditionally disable Chromium sandbox on win32
+  assert.equal(/process\.platform\s*===\s*'win32'[\s\S]{0,120}no-sandbox/.test(mainSrc), false);
+
+  assert.equal(isSafeExternalHttpsUrl('https://login.salesforce.com/oauth'), true);
+  assert.equal(isSafeExternalHttpsUrl('http://example.com'), false);
+  assert.equal(isSafeExternalHttpsUrl('file:///C:/Windows/System32/calc.exe'), false);
+  assert.equal(isSafeExternalHttpsUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeExternalHttpsUrl('ms-msdt:id'), false);
+  assert.equal(isSafeExternalHttpsUrl('https://user:pass@example.com'), false);
+
+  assert.equal(isLocalAppOriginUrl('http://localhost:5000/organizations', 5000), true);
+  assert.equal(isLocalAppOriginUrl('http://127.0.0.1:5000/', 5000), true);
+  assert.equal(isLocalAppOriginUrl('http://localhost.evil.com:5000/', 5000), false);
+  assert.equal(isLocalAppOriginUrl('http://localhost:9999/', 5000), false);
+});

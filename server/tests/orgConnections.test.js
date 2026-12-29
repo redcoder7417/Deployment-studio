@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 
-import env from '../src/config/env.js';
+import env, { DEFAULT_SF_API_VERSION } from '../src/config/env.js';
+import { closeDatabase } from '../src/config/database.js';
 import { apiFetch } from './testAuth.js';
 import { decryptSecret, encryptSecret } from '../src/services/cryptoService.js';
 import {
@@ -13,6 +14,8 @@ import {
   validateSalesforceUrl,
 } from '../src/utils/sfEndpoints.js';
 import {
+  detectOrgApiVersions,
+  getValidOrgCredentials,
   parseSfdxAuthUrl,
   withOrgAuthRetry,
 } from '../src/services/salesforceAuthService.js';
@@ -170,6 +173,7 @@ test('Express API endpoints handle health, listing, validation, and 404s', async
     assert.equal(notFoundRes.status, 404);
   } finally {
     server.close();
+    closeDatabase();
     env.dataFilePath = origPath;
     env.encryptionKey = origEncryptionKey;
     await fs.rm(tempDir, { recursive: true, force: true });
@@ -235,8 +239,113 @@ test('Phase 2.3: withOrgAuthRetry keeps org Connected if retried operation fails
     assert.equal(orgAfter.connectionStatus, 'Connected');
     assert.equal(orgAfter.lastError, null);
   } finally {
+    closeDatabase();
     env.dataFilePath = origPath;
     env.encryptionKey = origEncryptionKey;
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 2.6: Moves default API version off 62.0, detects latest supported version per org, and honors manual override', async (t) => {
+  assert.notEqual(DEFAULT_SF_API_VERSION, '62.0');
+
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ds-api-ver-'));
+  const origPath = env.dataFilePath;
+  const origDbPath = env.dbFilePath;
+  const origKey = env.encryptionKey;
+  env.dataFilePath = path.join(tempDir, 'orgs.json');
+  env.dbFilePath = path.join(tempDir, 'deploy-studio.db');
+  env.encryptionKey =
+    env.encryptionKey ||
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}/api`;
+
+  try {
+    t.mock.method(axios, 'get', async (url) => {
+      if (url.endsWith('/services/oauth2/userinfo')) {
+        return {
+          data: {
+            preferred_username: 'admin@org66.example.com',
+            organization_id: '00D000000000066',
+          },
+        };
+      }
+      if (url.endsWith('/services/data/')) {
+        return {
+          data: [
+            { version: '63.0' },
+            { version: '66.0' },
+            { version: '65.0' },
+          ],
+        };
+      }
+      if (url.endsWith('/services/data/v66.0/')) {
+        return { data: { sobjects: '/services/data/v66.0/sobjects' } };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    const detected = await detectOrgApiVersions(
+      'https://org66.my.salesforce.com',
+      'tok-1'
+    );
+    assert.equal(detected.latestApiVersion, '66.0');
+    assert.deepEqual(detected.supportedApiVersions, ['66.0', '65.0', '63.0']);
+
+    const connectRes = await apiFetch(`${baseUrl}/organizations/connect-token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Winter 27 Org',
+        alias: 'org-66',
+        environmentType: 'Sandbox',
+        instanceUrl: 'https://org66.my.salesforce.com',
+        accessToken: '00Dxx!SAMPLE_ACCESS_TOKEN',
+      }),
+    });
+    assert.equal(connectRes.status, 201);
+    const createdOrg = (await connectRes.json()).organization;
+    assert.equal(createdOrg.detectedApiVersion, '66.0');
+    assert.equal(createdOrg.effectiveApiVersion, '66.0');
+    assert.deepEqual(createdOrg.supportedApiVersions, ['66.0', '65.0', '63.0']);
+
+    let creds = await getValidOrgCredentials(createdOrg.id);
+    assert.equal(creds.apiVersion, '66.0');
+
+    // Manual override via PATCH /organizations/:id
+    const patchRes = await apiFetch(`${baseUrl}/organizations/${createdOrg.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiVersionOverride: '64.0' }),
+    });
+    assert.equal(patchRes.status, 200);
+    const overridden = (await patchRes.json()).organization;
+    assert.equal(overridden.apiVersionOverride, '64.0');
+    assert.equal(overridden.effectiveApiVersion, '64.0');
+
+    creds = await getValidOrgCredentials(createdOrg.id);
+    assert.equal(creds.apiVersion, '64.0');
+
+    // Clear override -> reverts to auto-detected 66.0
+    const clearRes = await apiFetch(`${baseUrl}/organizations/${createdOrg.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiVersionOverride: null }),
+    });
+    assert.equal(clearRes.status, 200);
+    const cleared = (await clearRes.json()).organization;
+    assert.equal(cleared.apiVersionOverride, null);
+    assert.equal(cleared.effectiveApiVersion, '66.0');
+  } finally {
+    server.close();
+    closeDatabase();
+    env.dataFilePath = origPath;
+    env.dbFilePath = origDbPath;
+    env.encryptionKey = origKey;
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });

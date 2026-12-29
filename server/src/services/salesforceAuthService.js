@@ -12,6 +12,7 @@ import {
   updateOrganizationRecord,
 } from './organizationStore.js';
 import { isOperationCancelledError } from '../utils/operationRegistry.js';
+import { getWorkspaceSettingsRaw } from '../modules/settings/settings.store.js';
 
 export { AppError };
 
@@ -99,7 +100,50 @@ export function createOAuthAuthorization({
 }
 
 /**
- * Verifies a live Salesforce access token against UserInfo and REST API root.
+ * Queries Salesforce `/services/data/` to discover supported API versions
+ * and selects the highest version supported by the organization.
+ */
+export async function detectOrgApiVersions(
+  rawInstanceUrl,
+  accessToken,
+  { httpClient = axios } = {}
+) {
+  const instanceUrl = validateSalesforceUrl(rawInstanceUrl);
+  const headers = {
+    Accept: 'application/json',
+    ...(accessToken ? { Authorization: `Bearer ${String(accessToken).trim()}` } : {}),
+  };
+
+  try {
+    const resp = await httpClient.get(`${instanceUrl}/services/data/`, {
+      headers,
+      timeout: 30000,
+    });
+    const list = Array.isArray(resp.data) ? resp.data : [];
+    const versions = Array.from(
+      new Set(
+        list
+          .map((item) => String(item?.version || '').trim())
+          .filter((v) => /^\d{2}\.0$/.test(v))
+      )
+    ).sort((a, b) => Number(b) - Number(a));
+
+    return {
+      latestApiVersion: versions[0] || null,
+      supportedApiVersions: versions,
+    };
+  } catch (err) {
+    const status = err?.response?.status;
+    if (status === 401 || status === 403) {
+      throw err;
+    }
+    return { latestApiVersion: null, supportedApiVersions: [] };
+  }
+}
+
+/**
+ * Verifies a live Salesforce access token against UserInfo and REST API root,
+ * and detects the latest API version supported by the organization.
  */
 export async function verifyAccessToken(rawInstanceUrl, accessToken) {
   const instanceUrl = validateSalesforceUrl(rawInstanceUrl);
@@ -119,10 +163,12 @@ export async function verifyAccessToken(rawInstanceUrl, accessToken) {
     );
 
     const userInfo = userInfoResp.data || {};
+    const detected = await detectOrgApiVersions(instanceUrl, accessToken);
+    const probeVersion = detected.latestApiVersion || env.sfApiVersion;
 
-    // Confirm REST API access for the configured API version
+    // Confirm REST API access for the detected (or fallback) API version
     await axios.get(
-      `${instanceUrl}/services/data/v${env.sfApiVersion}/`,
+      `${instanceUrl}/services/data/v${probeVersion}/`,
       { headers, timeout: 45000 }
     );
 
@@ -133,6 +179,8 @@ export async function verifyAccessToken(rawInstanceUrl, accessToken) {
       userId: userInfo.user_id || null,
       displayName: userInfo.name || null,
       email: userInfo.email || null,
+      detectedApiVersion: detected.latestApiVersion,
+      supportedApiVersions: detected.supportedApiVersions,
     };
   } catch (error) {
     const status = error?.response?.status;
@@ -386,12 +434,26 @@ export async function getValidOrgCredentials(orgId) {
     });
   }
 
+  let workspaceDefault = env.sfApiVersion;
+  try {
+    const settings = await getWorkspaceSettingsRaw();
+    if (settings?.defaultApiVersion) {
+      workspaceDefault = settings.defaultApiVersion;
+    }
+  } catch {
+    // Fallback cleanly if DB isn't initialized in an isolated unit test
+  }
+
   return {
     org: rawOrg,
     instanceUrl,
     accessToken,
     refreshToken,
-    apiVersion: env.sfApiVersion,
+    apiVersion:
+      rawOrg.apiVersionOverride ||
+      rawOrg.detectedApiVersion ||
+      workspaceDefault ||
+      env.sfApiVersion,
   };
 }
 

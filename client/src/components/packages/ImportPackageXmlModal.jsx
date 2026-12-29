@@ -113,7 +113,7 @@ export default function ImportPackageXmlModal({
             rows={10}
             value={xmlText}
             onChange={(e) => setXmlText(e.target.value)}
-            placeholder={'<?xml version="1.0" encoding="UTF-8"?>\n<Package xmlns="http://soap.sforce.com/2006/04/metadata">\n    <types>\n        <members>AccountController</members>\n        <name>ApexClass</name>\n    </types>\n    <version>62.0</version>\n</Package>'}
+            placeholder={'<?xml version="1.0" encoding="UTF-8"?>\n<Package xmlns="http://soap.sforce.com/2006/04/metadata">\n    <types>\n        <members>AccountController</members>\n        <name>ApexClass</name>\n    </types>\n    <version>65.0</version>\n</Package>'}
             className="w-full rounded border border-[#E2E8F0] bg-slate-950 p-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] focus:outline-none"
           />
         </div>

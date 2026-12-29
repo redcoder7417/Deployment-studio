@@ -26,7 +26,7 @@ import { parsePackageXml } from './packageXml.parser.js';
 export function getPackageBuilderConfig() {
   return {
     defaultApiVersion: env.sfApiVersion,
-    supportedApiVersions: ['63.0', '62.0', '61.0', '60.0', '59.0', '58.0'],
+    supportedApiVersions: ['66.0', '65.0', '64.0', '63.0', '62.0', '61.0', '60.0', '59.0', '58.0'],
     metadataTypes: SUPPORTED_METADATA_TYPES.map((t) => ({
       name: t.name,
       label: t.label,

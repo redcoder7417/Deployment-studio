@@ -35,7 +35,17 @@ import SavePackageModal from '../../components/packages/SavePackageModal';
 import PackageVersionHistoryModal from '../../components/packages/PackageVersionHistoryModal';
 import ImportPackageXmlModal from '../../components/packages/ImportPackageXmlModal';
 
-const API_VERSION_OPTIONS = ['63.0', '62.0', '61.0', '60.0', '59.0', '58.0'];
+const BASE_API_VERSION_OPTIONS = [
+  '66.0',
+  '65.0',
+  '64.0',
+  '63.0',
+  '62.0',
+  '61.0',
+  '60.0',
+  '59.0',
+  '58.0',
+];
 
 const TOKEN_CLASSES = {
   tag: 'text-sky-300',
@@ -90,6 +100,20 @@ export default function PackageBuilderPage() {
     () => organizations.filter((o) => o.connectionStatus === 'Connected'),
     [organizations]
   );
+
+  const apiVersionOptions = useMemo(() => {
+    const versions = new Set(BASE_API_VERSION_OPTIONS);
+    if (packageDraft.apiVersion) versions.add(packageDraft.apiVersion);
+    for (const org of organizations) {
+      if (org.effectiveApiVersion) versions.add(org.effectiveApiVersion);
+      if (Array.isArray(org.supportedApiVersions)) {
+        for (const v of org.supportedApiVersions) {
+          if (v) versions.add(v);
+        }
+      }
+    }
+    return Array.from(versions).sort((a, b) => Number(b) - Number(a));
+  }, [organizations, packageDraft.apiVersion]);
 
   const [sourceTab, setSourceTab] = useState('org'); // 'org' | 'comparison' | 'manual'
   const [notice, setNotice] = useState(null); // { type: 'info' | 'error' | 'success', text: string }
@@ -606,7 +630,7 @@ export default function PackageBuilderPage() {
             label="API Version"
             value={packageDraft.apiVersion}
             onChange={setPackageApiVersion}
-            options={API_VERSION_OPTIONS.map((v) => ({
+            options={apiVersionOptions.map((v) => ({
               value: v,
               label: `v${v}`,
             }))}

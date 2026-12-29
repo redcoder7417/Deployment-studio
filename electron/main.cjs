@@ -6,9 +6,13 @@ const net = require('node:net');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { initializeDesktopMasterKey } = require('./keyManager.cjs');
+const {
+  isLocalAppOriginUrl,
+  isSafeExternalHttpsUrl,
+} = require('./securityUtils.cjs');
 
-// Prevent Chromium GPU / Renderer sandbox crashes on newer Windows 11 builds for unsigned builds
-if (process.platform === 'win32') {
+// Keep Chromium sandbox enabled by default; allow explicit escape hatch only if needed on unsupported hosts
+if (process.env.DEPLOY_STUDIO_DISABLE_SANDBOX === '1') {
   app.commandLine.appendSwitch('no-sandbox');
   app.commandLine.appendSwitch('disable-gpu-sandbox');
 }
@@ -235,11 +239,19 @@ function createMainWindow() {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/.test(url)) {
+    if (isLocalAppOriginUrl(url, serverPort)) {
       return { action: 'allow' };
     }
-    shell.openExternal(url);
+    if (isSafeExternalHttpsUrl(url)) {
+      shell.openExternal(url);
+    }
     return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!isLocalAppOriginUrl(targetUrl, serverPort)) {
+      event.preventDefault();
+    }
   });
 
   mainWindow.loadURL(`http://localhost:${serverPort}/`);

@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import env, { isOAuthConfigured } from '../config/env.js';
-import { decryptSecret, encryptSecret } from '../services/cryptoService.js';
+import { AppError } from '../utils/AppError.js';
+import { validateApiVersion } from '../modules/packages/package.validator.js';
+import {
+  decryptSecret,
+  encryptSecret,
+} from '../services/cryptoService.js';
 import {
   createOrganizationRecord,
   deleteOrganizationRecord,
@@ -11,7 +16,6 @@ import {
   updateOrganizationRecord,
 } from '../services/organizationStore.js';
 import {
-  AppError,
   createOAuthAuthorization,
   exchangeOAuthCode,
   parseSfdxAuthUrl,
@@ -142,6 +146,8 @@ export async function handleOAuthCallback(req, res) {
       loginBaseUrl: result.loginBaseUrl,
       connectionMethod: 'OAuth 2.0 Web Flow',
       connectionStatus: 'Connected',
+      detectedApiVersion: result.identity.detectedApiVersion || null,
+      supportedApiVersions: result.identity.supportedApiVersions || [],
       oauthClientId: result.oauthClientId,
       encryptedAccessToken: encryptSecret(result.accessToken),
       encryptedRefreshToken: encryptSecret(result.refreshToken),
@@ -180,6 +186,8 @@ export async function connectWithAccessToken(req, res, next) {
       loginBaseUrl: identity.instanceUrl,
       connectionMethod: 'Access Token',
       connectionStatus: 'Connected',
+      detectedApiVersion: identity.detectedApiVersion || null,
+      supportedApiVersions: identity.supportedApiVersions || [],
       encryptedAccessToken: encryptSecret(accessToken.trim()),
       encryptedRefreshToken: null,
     });
@@ -224,6 +232,8 @@ export async function connectWithSfdxUrl(req, res, next) {
       loginBaseUrl: parsed.instanceUrl,
       connectionMethod: 'SFDX Auth URL',
       connectionStatus: 'Connected',
+      detectedApiVersion: identity.detectedApiVersion || null,
+      supportedApiVersions: identity.supportedApiVersions || [],
       oauthClientId: parsed.clientId,
       encryptedClientSecret: encryptSecret(parsed.clientSecret),
       encryptedAccessToken: encryptSecret(refreshed.accessToken),
@@ -272,6 +282,12 @@ export async function testOrganizationConnection(req, res, next) {
         connectionStatus: 'Connected',
         username: identity.username,
         organizationId: identity.organizationId || rawOrg.organizationId,
+        detectedApiVersion:
+          identity.detectedApiVersion || rawOrg.detectedApiVersion || null,
+        supportedApiVersions:
+          identity.supportedApiVersions?.length > 0
+            ? identity.supportedApiVersions
+            : rawOrg.supportedApiVersions || [],
         lastConnected: nowDisplay,
         lastTestedAt: nowIso,
         lastError: null,
@@ -303,6 +319,12 @@ export async function testOrganizationConnection(req, res, next) {
             instanceUrl: refreshed.instanceUrl,
             username: identity.username,
             organizationId: identity.organizationId || rawOrg.organizationId,
+            detectedApiVersion:
+              identity.detectedApiVersion || rawOrg.detectedApiVersion || null,
+            supportedApiVersions:
+              identity.supportedApiVersions?.length > 0
+                ? identity.supportedApiVersions
+                : rawOrg.supportedApiVersions || [],
             connectionStatus: 'Connected',
             lastConnected: nowDisplay,
             lastTestedAt: nowIso,
@@ -383,6 +405,12 @@ export async function refreshOrganizationToken(req, res, next) {
       instanceUrl: refreshed.instanceUrl,
       username: identity.username,
       organizationId: identity.organizationId || rawOrg.organizationId,
+      detectedApiVersion:
+        identity.detectedApiVersion || rawOrg.detectedApiVersion || null,
+      supportedApiVersions:
+        identity.supportedApiVersions?.length > 0
+          ? identity.supportedApiVersions
+          : rawOrg.supportedApiVersions || [],
       connectionStatus: 'Connected',
       lastConnected: nowIso.slice(0, 16).replace('T', ' '),
       lastTestedAt: nowIso,
@@ -447,10 +475,21 @@ export async function updateOrganization(req, res, next) {
     });
     await ensureUniqueAlias(nextAlias, rawOrg.id);
 
+    let nextOverride = rawOrg.apiVersionOverride || null;
+    if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'apiVersionOverride')) {
+      const rawOv = req.body.apiVersionOverride;
+      if (rawOv === null || rawOv === '' || rawOv === undefined) {
+        nextOverride = null;
+      } else {
+        nextOverride = validateApiVersion(rawOv);
+      }
+    }
+
     const updated = await updateOrganizationRecord(rawOrg.id, {
       name: nextName.trim(),
       alias: nextAlias.trim(),
       environmentType: nextEnvType,
+      apiVersionOverride: nextOverride,
     });
 
     res.json({

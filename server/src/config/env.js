@@ -13,6 +13,8 @@ const dataDir =
   process.env.DATA_DIR ||
   path.join(serverRoot, 'data');
 
+export const DEFAULT_SF_API_VERSION = '65.0';
+
 const env = {
   host: process.env.HOST || '127.0.0.1',
   port: Number(process.env.PORT) || 5000,
@@ -27,7 +29,7 @@ const env = {
   sfCallbackUrl:
     process.env.SF_CALLBACK_URL ||
     'http://localhost:5000/api/organizations/oauth/callback',
-  sfApiVersion: process.env.SF_API_VERSION || '62.0',
+  sfApiVersion: process.env.SF_API_VERSION || DEFAULT_SF_API_VERSION,
   deployPollInitialMs: Math.max(Number(process.env.DEPLOY_POLL_INITIAL_MS) || 2000, 10),
   deployPollMaxIntervalMs: Math.max(
     Number(process.env.DEPLOY_POLL_MAX_INTERVAL_MS) || 15000,
