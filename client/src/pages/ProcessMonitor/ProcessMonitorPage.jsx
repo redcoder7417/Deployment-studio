@@ -7,6 +7,7 @@ import {
   Clock,
   RefreshCw,
   Rocket,
+  RotateCcw,
 } from 'lucide-react';
 import deploymentService from '../../services/deploymentService';
 import PageHeader from '../../components/common/PageHeader';
@@ -14,6 +15,7 @@ import FilterDropdown from '../../components/common/FilterDropdown';
 import DataTable from '../../components/common/DataTable';
 import StatusBadge from '../../components/common/StatusBadge';
 import LoadingState from '../../components/common/LoadingState';
+import Modal from '../../components/common/Modal';
 import { useAppContext } from '../../context/AppContext';
 
 export default function ProcessMonitorPage() {
@@ -23,6 +25,10 @@ export default function ProcessMonitorPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedJob, setSelectedJob] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
+  const [rollbackTarget, setRollbackTarget] = useState(null);
+  const [backupInfo, setBackupInfo] = useState(null);
+  const [rollbackResult, setRollbackResult] = useState(null);
+  const [rollbackLoading, setRollbackLoading] = useState(false);
 
   const fetchJobs = useCallback(async () => {
     try {
@@ -109,6 +115,40 @@ export default function ProcessMonitorPage() {
     }
   };
 
+  const handleOpenRollback = async (row) => {
+    setErrorMessage('');
+    setRollbackResult(null);
+    setBackupInfo(null);
+    setRollbackTarget(row);
+    try {
+      const res = await deploymentService.getBackupInfo(row.jobId);
+      setBackupInfo(res.data);
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to load target backup details.');
+      setRollbackTarget(null);
+    }
+  };
+
+  const handleConfirmRollback = async () => {
+    if (!rollbackTarget) return;
+    setRollbackLoading(true);
+    setErrorMessage('');
+    try {
+      const res = await deploymentService.rollbackJob(rollbackTarget.jobId, {
+        confirmDeploy: true,
+      });
+      setRollbackResult(res.data);
+      if (res.data?.rollbackJob) {
+        setSelectedJob(res.data.rollbackJob);
+      }
+      fetchJobs();
+    } catch (err) {
+      setErrorMessage(err.message || 'Rollback failed.');
+    } finally {
+      setRollbackLoading(false);
+    }
+  };
+
   const columns = [
     {
       key: 'deploymentName',
@@ -179,6 +219,16 @@ export default function ProcessMonitorPage() {
             >
               <Rocket className="h-3 w-3" />
               Quick Deploy
+            </button>
+          )}
+          {row.hasBackup && !row.checkOnly && (
+            <button
+              type="button"
+              onClick={() => handleOpenRollback(row)}
+              className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Rollback
             </button>
           )}
           {(row.status === 'Queued' || row.status === 'Running') && (
@@ -356,6 +406,85 @@ export default function ProcessMonitorPage() {
           </div>
         </div>
       )}
+
+      <Modal
+        isOpen={Boolean(rollbackTarget)}
+        onClose={() => {
+          setRollbackTarget(null);
+          setRollbackResult(null);
+        }}
+        title={`Rollback Deployment — ${rollbackTarget?.deploymentName || ''}`}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setRollbackTarget(null);
+                setRollbackResult(null);
+              }}
+              className="stitch-btn-secondary text-xs"
+            >
+              Close
+            </button>
+            {!rollbackResult && (
+              <button
+                type="button"
+                disabled={rollbackLoading || !backupInfo}
+                onClick={handleConfirmRollback}
+                className="stitch-btn-primary text-xs"
+              >
+                {rollbackLoading ? 'Rolling Back...' : 'Confirm Rollback'}
+              </button>
+            )}
+          </>
+        }
+      >
+        {!backupInfo ? (
+          <LoadingState message="Loading pre-deploy target org backup snapshot..." />
+        ) : (
+          <div className="space-y-3 text-xs text-slate-700">
+            <div>
+              <strong>Restorable Pre-Existing Components ({backupInfo.restorableComponents?.length || 0}):</strong>
+              {backupInfo.restorableComponents?.length > 0 ? (
+                <ul className="mt-1 max-h-28 list-disc overflow-y-auto pl-4 font-mono text-[11px]">
+                  {backupInfo.restorableComponents.map((c) => (
+                    <li key={`${c.metadataType}::${c.fullName}`}>
+                      {c.metadataType}: {c.fullName}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-1 text-slate-500">None — no pre-existing target files need restoration.</p>
+              )}
+            </div>
+
+            {backupInfo.createdComponentsNeedingDestructiveChange?.length > 0 && (
+              <div className="rounded border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                <strong>Newly Created Components Requiring Destructive Change ({backupInfo.createdComponentsNeedingDestructiveChange.length}):</strong>
+                <p className="mt-0.5 text-[11px]">
+                  These components did not exist on the target before deployment and require destructiveChanges.xml to delete:
+                </p>
+                <ul className="mt-1 max-h-24 list-disc overflow-y-auto pl-4 font-mono text-[11px]">
+                  {backupInfo.createdComponentsNeedingDestructiveChange.map((c) => (
+                    <li key={`${c.metadataType}::${c.fullName}`}>
+                      {c.metadataType}: {c.fullName}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {rollbackResult && (
+              <div className="rounded border border-emerald-200 bg-emerald-50 p-3 text-emerald-900">
+                {rollbackResult.rollbackJob
+                  ? `Rollback job "${rollbackResult.rollbackJob.deploymentName}" (${rollbackResult.rollbackJob.status}) started.`
+                  : rollbackResult.message}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

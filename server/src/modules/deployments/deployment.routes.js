@@ -2,9 +2,11 @@ import { Router } from 'express';
 import {
   cancelDeploymentHandler,
   getAnalyticsHandler,
+  getBackupInfoHandler,
   getDeploymentHandler,
   listDeploymentsHandler,
   quickDeployHandler,
+  rollbackDeploymentHandler,
   startDeploymentHandler,
   syncDeploymentStatusHandler,
 } from './deployment.controller.js';
@@ -15,7 +17,9 @@ router.get('/analytics', getAnalyticsHandler);
 router.post('/', startDeploymentHandler);
 router.get('/', listDeploymentsHandler);
 router.get('/:jobId', getDeploymentHandler);
+router.get('/:jobId/backup', getBackupInfoHandler);
 router.post('/:jobId/quick-deploy', quickDeployHandler);
+router.post('/:jobId/rollback', rollbackDeploymentHandler);
 router.post('/:jobId/refresh', syncDeploymentStatusHandler);
 router.post('/:jobId/cancel', cancelDeploymentHandler);
 

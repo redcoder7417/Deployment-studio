@@ -19,9 +19,11 @@ import {
   computePackageContentHash,
   createDeploymentJob,
   findSucceededValidationForPackage,
+  getDeploymentBackup,
   getDeploymentJobById,
   listDeploymentJobs,
   listIncompleteDeploymentJobs,
+  saveDeploymentBackup,
   updateDeploymentJob,
 } from './deployment.store.js';
 
@@ -403,6 +405,7 @@ async function executeDeploymentLifecycle({
   rollbackOnError,
   ignoreWarnings,
   allowMissingComponents,
+  skipBackup,
   authRunner,
   retrieveZipFn,
   startDeployFn,
@@ -509,6 +512,83 @@ async function executeDeploymentLifecycle({
         'Package Archive Ready',
         `Retrieved ${retrieved.files.length} files (${retrieved.totalBytes} bytes) from source org.`
       );
+
+      // Phase 4.2: Capture target org pre-deploy backup before mutating live target
+      if (!checkOnly && !skipBackup && components.length > 0) {
+        await updateDeploymentJob(jobId, {
+          currentStage: 'Backing Up Target Org',
+        });
+        await appendDeploymentEvent(
+          jobId,
+          'Backing Up Target Org',
+          `Retrieving existing versions of ${components.length} component(s) from target organization before deploying.`
+        );
+
+        let existingComponents = [];
+        let missingOnTarget = [...components];
+        let backupZipBase64 = '';
+
+        try {
+          const targetRetrieved = await authRunner(targetOrgId, (creds) =>
+            retrieveZipFn({
+              instanceUrl: creds.instanceUrl,
+              accessToken: creds.accessToken,
+              components,
+              apiVersion: effectiveApiVersion,
+              pollIntervalMs,
+              maxIntervalMs,
+              maxDurationMs,
+              maxPolls,
+              signal: entry.retrieveController.signal,
+            })
+          );
+
+          const targetCompleteness = verifyRetrievedPackageCompleteness({
+            requestedComponents: components,
+            retrieved: targetRetrieved,
+          });
+          const missingKeySet = new Set(
+            targetCompleteness.missingComponents.map(
+              (c) => `${c.metadataType}::${c.fullName}`
+            )
+          );
+          existingComponents = components.filter(
+            (c) => !missingKeySet.has(`${c.metadataType}::${c.fullName}`)
+          );
+          missingOnTarget = targetCompleteness.missingComponents;
+          backupZipBase64 =
+            existingComponents.length > 0
+              ? targetRetrieved.zipFileBase64 || ''
+              : '';
+        } catch (backupErr) {
+          if (
+            backupErr.code === 'RETRIEVE_CANCELLED' ||
+            backupErr.code === 'OPERATION_CANCELLED'
+          ) {
+            throw backupErr;
+          }
+          if (backupErr.code !== 'SF_RETRIEVE_FAILED') {
+            throw backupErr;
+          }
+          existingComponents = [];
+          missingOnTarget = [...components];
+          backupZipBase64 = '';
+        }
+
+        await saveDeploymentBackup({
+          jobId,
+          targetOrgId,
+          apiVersion: effectiveApiVersion,
+          backupZipBase64,
+          existingComponents,
+          missingOnTarget,
+        });
+        await appendDeploymentEvent(
+          jobId,
+          'Target Backup Stored',
+          `Backed up ${existingComponents.length} pre-existing target component(s); ${missingOnTarget.length} new component(s) absent on target.`
+        );
+      }
     } else {
       await updateDeploymentJob(jobId, {
         status: 'Running',
@@ -861,6 +941,7 @@ export async function startValidationOrDeployment(
     rollbackOnError,
     ignoreWarnings: Boolean(body.ignoreWarnings),
     allowMissingComponents: Boolean(body.allowMissingComponents),
+    skipBackup: Boolean(body.skipBackup),
     authRunner,
     retrieveZipFn,
     startDeployFn,
@@ -879,6 +960,198 @@ export async function startValidationOrDeployment(
   // Run asynchronously so Process Monitor can track progress cleanly
   runnerPromise.catch(() => {});
   return job;
+}
+
+function classifyRollbackScope(origJob, backup) {
+  const successes = Array.isArray(origJob?.details?.componentSuccesses)
+    ? origJob.details.componentSuccesses
+    : [];
+  const createdFromSuccesses = successes
+    .filter((c) => c?.created && c?.componentType && c?.fullName)
+    .map((c) => ({
+      metadataType: c.componentType,
+      fullName: c.fullName,
+    }));
+
+  const existingKeys = new Set(
+    (backup?.existingComponents || []).map(
+      (c) => `${c.metadataType}::${c.fullName}`
+    )
+  );
+  const createdMap = new Map();
+  for (const c of createdFromSuccesses) {
+    createdMap.set(`${c.metadataType}::${c.fullName}`, c);
+  }
+  for (const c of backup?.missingOnTarget || []) {
+    const key = `${c.metadataType}::${c.fullName}`;
+    if (!existingKeys.has(key) && !createdMap.has(key)) {
+      createdMap.set(key, {
+        metadataType: c.metadataType,
+        fullName: c.fullName,
+      });
+    }
+  }
+
+  return {
+    restorableComponents: backup?.existingComponents || [],
+    createdComponentsNeedingDestructiveChange: Array.from(createdMap.values()),
+  };
+}
+
+export async function getDeploymentBackupInfo(jobId) {
+  const job = await getDeploymentJob(jobId);
+  const backup = await getDeploymentBackup(jobId, { includeZip: false });
+  if (!backup) {
+    throw new AppError(
+      `No target org backup snapshot exists for deployment "${jobId}".`,
+      404,
+      'BACKUP_NOT_FOUND'
+    );
+  }
+  const scope = classifyRollbackScope(job, backup);
+  return {
+    ...backup,
+    ...scope,
+  };
+}
+
+/**
+ * Phase 4.2: Restores backed-up target versions of changed components
+ * and reports newly created components that require destructiveChanges.xml.
+ */
+export async function rollbackDeploymentJob(
+  jobId,
+  body = {},
+  {
+    authRunner = withOrgAuthRetry,
+    startDeployFn = startDeploy,
+    checkDeployStatusFn = checkDeployStatus,
+    cancelDeployFn = cancelDeploy,
+    pollIntervalMs = env.deployPollInitialMs,
+    maxIntervalMs = env.deployPollMaxIntervalMs,
+    maxDurationMs = body.maxPollDurationMs ?? env.deployMaxDurationMs,
+    maxPolls = undefined,
+  } = {}
+) {
+  if (body.confirmDeploy !== true) {
+    throw new AppError(
+      'Explicit confirmation (confirmDeploy: true) is required before rolling back a target Salesforce org.',
+      400,
+      'DEPLOY_CONFIRMATION_REQUIRED'
+    );
+  }
+
+  const origJob = await getDeploymentJob(jobId);
+  if (origJob.checkOnly) {
+    throw new AppError(
+      'Check-only validations do not modify the target org and cannot be rolled back.',
+      400,
+      'ROLLBACK_NOT_APPLICABLE'
+    );
+  }
+
+  const backup = await getDeploymentBackup(jobId, { includeZip: true });
+  if (!backup) {
+    throw new AppError(
+      `No target org backup snapshot exists for deployment "${jobId}".`,
+      404,
+      'BACKUP_NOT_FOUND'
+    );
+  }
+
+  const { restorableComponents, createdComponentsNeedingDestructiveChange } =
+    classifyRollbackScope(origJob, backup);
+
+  if (restorableComponents.length === 0 || !backup.backupZipBase64) {
+    return {
+      rollbackJob: null,
+      restoredComponents: [],
+      createdComponentsNeedingDestructiveChange,
+      message:
+        'No pre-existing components were modified; newly created components require a destructive change to delete.',
+    };
+  }
+
+  const targetOrg = await findOrganizationByIdRaw(origJob.targetOrg.id);
+  if (!targetOrg) {
+    throw new AppError(
+      `Target organization "${origJob.targetOrg.id}" not found.`,
+      404,
+      'ORG_NOT_FOUND'
+    );
+  }
+
+  const effectiveApiVersion =
+    backup.apiVersion ||
+    origJob.apiVersion ||
+    targetOrg.apiVersionOverride ||
+    targetOrg.detectedApiVersion ||
+    env.sfApiVersion;
+
+  const workspaceSettings = await getWorkspaceSettingsRaw();
+  const testLevel =
+    body.testLevel ||
+    (targetOrg.environmentType === 'Production'
+      ? 'RunLocalTests'
+      : workspaceSettings.defaultTestLevel || origJob.testLevel || 'NoTestRun');
+
+  const rollbackJob = await createDeploymentJob({
+    packageId: origJob.packageId,
+    packageName: origJob.packageName,
+    deploymentName: `Rollback: ${origJob.deploymentName}`,
+    sourceOrg: targetOrg,
+    targetOrg,
+    operationType: 'rollback',
+    checkOnly: false,
+    apiVersion: effectiveApiVersion,
+    rollbackOfJobId: origJob.jobId,
+    testLevel,
+    runTests: Array.isArray(body.runTests) ? body.runTests : origJob.runTests || [],
+    rollbackOnError: true,
+    ignoreWarnings: Boolean(body.ignoreWarnings),
+    components: restorableComponents,
+    initiatedBy: body.initiatedBy || 'Deploy Studio User',
+  });
+
+  const runnerPromise = executeDeploymentLifecycle({
+    jobId: rollbackJob.jobId,
+    sourceOrgId: targetOrg.id,
+    targetOrgId: targetOrg.id,
+    components: restorableComponents,
+    apiVersion: effectiveApiVersion,
+    zipFileBase64: backup.backupZipBase64,
+    checkOnly: false,
+    testLevel,
+    runTests: Array.isArray(body.runTests) ? body.runTests : origJob.runTests || [],
+    rollbackOnError: true,
+    ignoreWarnings: Boolean(body.ignoreWarnings),
+    allowMissingComponents: false,
+    skipBackup: true,
+    authRunner,
+    startDeployFn,
+    checkDeployStatusFn,
+    cancelDeployFn,
+    pollIntervalMs,
+    maxIntervalMs,
+    maxDurationMs,
+    maxPolls,
+  });
+
+  if (body.waitForCompletion === true) {
+    const finished = await runnerPromise;
+    return {
+      rollbackJob: finished,
+      restoredComponents: restorableComponents,
+      createdComponentsNeedingDestructiveChange,
+    };
+  }
+
+  runnerPromise.catch(() => {});
+  return {
+    rollbackJob,
+    restoredComponents: restorableComponents,
+    createdComponentsNeedingDestructiveChange,
+  };
 }
 
 export async function getDeploymentJob(jobId) {

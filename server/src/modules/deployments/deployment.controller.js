@@ -1,8 +1,10 @@
 import {
   cancelDeploymentJob,
   getDeploymentAnalytics,
+  getDeploymentBackupInfo,
   getDeploymentJob,
   listDeployments,
+  rollbackDeploymentJob,
   startQuickDeploy,
   startValidationOrDeployment,
   syncDeploymentJobStatus,
@@ -21,6 +23,27 @@ export async function quickDeployHandler(req, res, next) {
   try {
     const job = await startQuickDeploy(req.params.jobId, req.body || {});
     res.status(201).json({ success: true, data: job });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getBackupInfoHandler(req, res, next) {
+  try {
+    const info = await getDeploymentBackupInfo(req.params.jobId);
+    res.json({ success: true, data: info });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function rollbackDeploymentHandler(req, res, next) {
+  try {
+    const result = await rollbackDeploymentJob(req.params.jobId, req.body || {});
+    res.status(result.rollbackJob ? 201 : 200).json({
+      success: true,
+      data: result,
+    });
   } catch (error) {
     next(error);
   }

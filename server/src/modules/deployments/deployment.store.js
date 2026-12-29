@@ -140,6 +140,8 @@ function mapJobRow(row, events = undefined) {
     packageHash: row.package_hash || null,
     sourceValidationJobId: row.source_validation_job_id || null,
     quickDeployUsedAt: row.quick_deploy_used_at || null,
+    rollbackOfJobId: row.rollback_of_job_id || null,
+    hasBackup: row.has_backup !== undefined ? Boolean(row.has_backup) : false,
     testLevel: row.test_level,
     runTests,
     rollbackOnError: Boolean(row.rollback_on_error),
@@ -186,6 +188,7 @@ export async function createDeploymentJob({
   apiVersion = null,
   packageHash = null,
   sourceValidationJobId = null,
+  rollbackOfJobId = null,
   testLevel = 'NoTestRun',
   runTests = [],
   rollbackOnError = true,
@@ -209,14 +212,14 @@ export async function createDeploymentJob({
       `INSERT INTO deployment_jobs (
         job_id, sf_async_id, package_id, package_name, deployment_name,
         source_org_id, source_org_name, target_org_id, target_org_name, target_env_type,
-        operation_type, check_only, api_version, package_hash, source_validation_job_id, quick_deploy_used_at,
+        operation_type, check_only, api_version, package_hash, source_validation_job_id, quick_deploy_used_at, rollback_of_job_id,
         test_level, run_tests_json, rollback_on_error, ignore_warnings,
         status, validation_status, deployment_status, current_stage,
         component_count, components_deployed, components_errors,
         tests_total, tests_completed, tests_failed,
         error_message, details_json, components_json, initiated_by,
         started_at, completed_at, created_at
-      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'Queued', ?, ?, 'Queued', ?, 0, 0, 0, 0, 0, NULL, ?, ?, ?, ?, NULL, ?)`
+      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'Queued', ?, ?, 'Queued', ?, 0, 0, 0, 0, 0, NULL, ?, ?, ?, ?, NULL, ?)`
     ).run(
       jobId,
       packageId,
@@ -232,6 +235,7 @@ export async function createDeploymentJob({
       apiVersion,
       effectiveHash,
       sourceValidationJobId,
+      rollbackOfJobId,
       testLevel,
       JSON.stringify(runTests),
       rollbackOnError ? 1 : 0,
@@ -341,7 +345,11 @@ export async function updateDeploymentJob(jobId, patch = {}) {
 export async function getDeploymentJobById(jobId) {
   const db = getDatabase();
   const row = db
-    .prepare('SELECT * FROM deployment_jobs WHERE job_id = ?')
+    .prepare(
+      `SELECT d.*, EXISTS(SELECT 1 FROM deployment_backups b WHERE b.job_id = d.job_id) AS has_backup
+       FROM deployment_jobs d
+       WHERE d.job_id = ?`
+    )
     .get(jobId);
   if (!row) return null;
 
@@ -391,11 +399,74 @@ export async function listDeploymentJobs({
   const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = db
     .prepare(
-      `SELECT * FROM deployment_jobs ${where} ORDER BY created_at DESC LIMIT ?`
+      `SELECT d.*, EXISTS(SELECT 1 FROM deployment_backups b WHERE b.job_id = d.job_id) AS has_backup
+       FROM deployment_jobs d ${where} ORDER BY d.created_at DESC LIMIT ?`
     )
     .all(...params, cap);
 
   return rows.map((r) => mapJobRow(r));
+}
+
+export async function saveDeploymentBackup({
+  jobId,
+  targetOrgId,
+  apiVersion,
+  backupZipBase64 = '',
+  existingComponents = [],
+  missingOnTarget = [],
+}) {
+  const db = getDatabase();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO deployment_backups (
+      job_id, target_org_id, api_version, backup_zip_base64,
+      existing_components_json, missing_on_target_json, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(job_id) DO UPDATE SET
+      backup_zip_base64 = excluded.backup_zip_base64,
+      existing_components_json = excluded.existing_components_json,
+      missing_on_target_json = excluded.missing_on_target_json,
+      created_at = excluded.created_at`
+  ).run(
+    jobId,
+    targetOrgId,
+    apiVersion,
+    backupZipBase64,
+    JSON.stringify(existingComponents),
+    JSON.stringify(missingOnTarget),
+    now
+  );
+  return {
+    jobId,
+    targetOrgId,
+    apiVersion,
+    existingComponents,
+    missingOnTarget,
+    createdAt: now,
+  };
+}
+
+export async function getDeploymentBackup(jobId, { includeZip = true } = {}) {
+  const db = getDatabase();
+  const cols = includeZip
+    ? '*'
+    : 'job_id, target_org_id, api_version, length(backup_zip_base64) AS zip_length, existing_components_json, missing_on_target_json, created_at';
+  const row = db
+    .prepare(`SELECT ${cols} FROM deployment_backups WHERE job_id = ?`)
+    .get(jobId);
+  if (!row) return null;
+
+  return {
+    jobId: row.job_id,
+    targetOrgId: row.target_org_id,
+    apiVersion: row.api_version,
+    ...(includeZip
+      ? { backupZipBase64: row.backup_zip_base64 }
+      : { hasZipArchive: Number(row.zip_length || 0) > 0 }),
+    existingComponents: parseJsonSafe(row.existing_components_json, []),
+    missingOnTarget: parseJsonSafe(row.missing_on_target_json, []),
+    createdAt: row.created_at,
+  };
 }
 
 export async function listIncompleteDeploymentJobs() {

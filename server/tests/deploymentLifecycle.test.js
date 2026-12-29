@@ -11,8 +11,10 @@ import { encryptSecret } from '../src/services/cryptoService.js';
 import { createOrganizationRecord } from '../src/services/organizationStore.js';
 import {
   cancelDeploymentJob,
+  getDeploymentBackupInfo,
   getDeploymentJob,
   resumePendingDeploymentJobs,
+  rollbackDeploymentJob,
   startQuickDeploy,
   startValidationOrDeployment,
   syncDeploymentJobStatus,
@@ -803,5 +805,141 @@ test('Phase 4.1: Quick deploy via deployRecentValidation enforces test/window/si
       completedAt: new Date(Date.now() - 12 * 24 * 60 * 60 * 1000).toISOString(),
     });
     assert.equal(oldEligible.eligible, false);
+  });
+});
+
+test('Phase 4.2: Pre-deploy target backup captures prior ZIP, rollback restores changed components and lists newly created components needing destructive change', async () => {
+  await withTempDeployEnv(async () => {
+    const { src, tgt } = await seedOrgs();
+    const pkgComponents = [
+      { metadataType: 'ApexClass', fullName: 'ExistingSvc' },
+      { metadataType: 'ApexClass', fullName: 'BrandNewHelper' },
+    ];
+
+    let capturedRollbackZip = null;
+    const deployedJob = await startValidationOrDeployment(
+      {
+        sourceOrgId: src.id,
+        targetOrgId: tgt.id,
+        operationType: 'deployment',
+        checkOnly: false,
+        confirmDeploy: true,
+        apiVersion: '65.0',
+        components: pkgComponents,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (orgId, fn) =>
+          fn({
+            instanceUrl:
+              orgId === src.id
+                ? 'https://src.my.salesforce.com'
+                : 'https://tgt.my.salesforce.com',
+            accessToken: 'tok',
+          }),
+        retrieveZipFn: async ({ instanceUrl }) => {
+          if (instanceUrl.includes('src.my.salesforce.com')) {
+            return {
+              zipFileBase64: 'SOURCE_ZIP_B64',
+              files: [
+                { fileName: 'package.xml' },
+                { fileName: 'classes/ExistingSvc.cls' },
+                { fileName: 'classes/BrandNewHelper.cls' },
+              ],
+              fileProperties: [
+                { type: 'ApexClass', fullName: 'ExistingSvc' },
+                { type: 'ApexClass', fullName: 'BrandNewHelper' },
+              ],
+              messages: [],
+              totalBytes: 300,
+            };
+          }
+          // Target org only has ExistingSvc; BrandNewHelper is brand new
+          return {
+            zipFileBase64: 'TARGET_BACKUP_ZIP_B64',
+            files: [
+              { fileName: 'package.xml' },
+              { fileName: 'classes/ExistingSvc.cls' },
+            ],
+            fileProperties: [{ type: 'ApexClass', fullName: 'ExistingSvc' }],
+            messages: [
+              {
+                fileName: 'package.xml',
+                problem: "Entity of type 'ApexClass' named 'BrandNewHelper' cannot be found",
+              },
+            ],
+            totalBytes: 150,
+          };
+        },
+        startDeployFn: async () => ({ asyncProcessId: '0AfDEPLOYBK1', done: false }),
+        checkDeployStatusFn: async () => ({
+          id: '0AfDEPLOYBK1',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 2,
+          numberComponentErrors: 0,
+          numberTestsTotal: 0,
+          numberTestsCompleted: 0,
+          numberTestErrors: 0,
+          componentSuccesses: [
+            { componentType: 'ApexClass', fullName: 'ExistingSvc', changed: true, created: false, success: true },
+            { componentType: 'ApexClass', fullName: 'BrandNewHelper', changed: false, created: true, success: true },
+          ],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+
+    assert.equal(deployedJob.status, 'Succeeded');
+    assert.equal(deployedJob.hasBackup, true);
+
+    const backupInfo = await getDeploymentBackupInfo(deployedJob.jobId);
+    assert.equal(backupInfo.hasZipArchive, true);
+    assert.deepEqual(backupInfo.restorableComponents, [
+      { metadataType: 'ApexClass', fullName: 'ExistingSvc' },
+    ]);
+    assert.deepEqual(backupInfo.createdComponentsNeedingDestructiveChange, [
+      { metadataType: 'ApexClass', fullName: 'BrandNewHelper' },
+    ]);
+
+    const rollbackRes = await rollbackDeploymentJob(
+      deployedJob.jobId,
+      { confirmDeploy: true, waitForCompletion: true },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://tgt.my.salesforce.com', accessToken: 'tok' }),
+        startDeployFn: async ({ zipFileBase64 }) => {
+          capturedRollbackZip = zipFileBase64;
+          return { asyncProcessId: '0AfROLLBACK1', done: false };
+        },
+        checkDeployStatusFn: async () => ({
+          id: '0AfROLLBACK1',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 1,
+          numberComponentErrors: 0,
+          numberTestsTotal: 0,
+          numberTestsCompleted: 0,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+
+    assert.equal(capturedRollbackZip, 'TARGET_BACKUP_ZIP_B64');
+    assert.equal(rollbackRes.rollbackJob.status, 'Succeeded');
+    assert.equal(rollbackRes.rollbackJob.rollbackOfJobId, deployedJob.jobId);
+    assert.deepEqual(rollbackRes.createdComponentsNeedingDestructiveChange, [
+      { metadataType: 'ApexClass', fullName: 'BrandNewHelper' },
+    ]);
   });
 });

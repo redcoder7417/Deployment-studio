@@ -61,6 +61,22 @@ const deploymentService = {
     return response.data;
   },
 
+  async getBackupInfo(jobId) {
+    const response = await api.get(
+      `/deployments/${encodeURIComponent(jobId)}/backup`
+    );
+    return response.data;
+  },
+
+  async rollbackJob(jobId, payload = { confirmDeploy: true }) {
+    const response = await api.post(
+      `/deployments/${encodeURIComponent(jobId)}/rollback`,
+      payload,
+      { timeout: DEPLOY_TIMEOUT }
+    );
+    return response.data;
+  },
+
   async getAnalytics() {
     const response = await api.get('/deployments/analytics');
     return response.data;

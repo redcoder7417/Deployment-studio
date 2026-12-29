@@ -321,6 +321,17 @@ function initializeSchema(db) {
 
     CREATE INDEX IF NOT EXISTS idx_ai_usage_created
       ON ai_usage_logs (created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS deployment_backups (
+      job_id TEXT PRIMARY KEY,
+      target_org_id TEXT NOT NULL,
+      api_version TEXT NOT NULL,
+      backup_zip_base64 TEXT NOT NULL,
+      existing_components_json TEXT NOT NULL,
+      missing_on_target_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (job_id) REFERENCES deployment_jobs(job_id) ON DELETE CASCADE
+    );
   `);
 
   // Ensure new created_date / created_by columns exist on pre-existing databases
@@ -333,7 +344,7 @@ function initializeSchema(db) {
     db.exec('ALTER TABLE metadata_inventory ADD COLUMN created_by TEXT');
   }
 
-  // Ensure api_version, package_hash, and quick-deploy columns exist on pre-existing deployment_jobs databases
+  // Ensure api_version, package_hash, quick-deploy, and rollback columns exist on pre-existing deployment_jobs databases
   const jobCols = db.prepare('PRAGMA table_info(deployment_jobs)').all();
   const jobColNames = new Set(jobCols.map((c) => c.name));
   if (!jobColNames.has('api_version')) {
@@ -347,6 +358,9 @@ function initializeSchema(db) {
   }
   if (!jobColNames.has('quick_deploy_used_at')) {
     db.exec('ALTER TABLE deployment_jobs ADD COLUMN quick_deploy_used_at TEXT');
+  }
+  if (!jobColNames.has('rollback_of_job_id')) {
+    db.exec('ALTER TABLE deployment_jobs ADD COLUMN rollback_of_job_id TEXT');
   }
 }
 

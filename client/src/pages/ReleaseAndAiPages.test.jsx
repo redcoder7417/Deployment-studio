@@ -35,6 +35,8 @@ vi.mock('../services/deploymentService', () => ({
     refreshJob: vi.fn(),
     cancelJob: vi.fn(),
     quickDeploy: vi.fn(),
+    getBackupInfo: vi.fn(),
+    rollbackJob: vi.fn(),
     getAnalytics: vi.fn(),
   },
 }));
