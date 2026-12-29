@@ -6,6 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 
 import env from '../src/config/env.js';
+import { apiFetch } from './testAuth.js';
 import { decryptSecret, encryptSecret } from '../src/services/cryptoService.js';
 import {
   resolveLoginBaseUrl,
@@ -135,18 +136,18 @@ test('Express API endpoints handle health, listing, validation, and 404s', async
   const baseUrl = `http://127.0.0.1:${port}/api`;
 
   try {
-    const healthRes = await fetch(`${baseUrl}/health`);
+    const healthRes = await apiFetch(`${baseUrl}/health`);
     assert.equal(healthRes.status, 200);
     const healthBody = await healthRes.json();
     assert.equal(healthBody.status, 'ok');
 
-    const listRes = await fetch(`${baseUrl}/organizations`);
+    const listRes = await apiFetch(`${baseUrl}/organizations`);
     assert.equal(listRes.status, 200);
     const listBody = await listRes.json();
     assert.deepEqual(listBody.organizations, []);
 
     // Reject non-Salesforce URL on connect-token
-    const badTokenRes = await fetch(`${baseUrl}/organizations/connect-token`, {
+    const badTokenRes = await apiFetch(`${baseUrl}/organizations/connect-token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -160,7 +161,7 @@ test('Express API endpoints handle health, listing, validation, and 404s', async
     assert.equal(badTokenRes.status, 400);
 
     // 404 on unknown org ID
-    const notFoundRes = await fetch(`${baseUrl}/organizations/org-does-not-exist`);
+    const notFoundRes = await apiFetch(`${baseUrl}/organizations/org-does-not-exist`);
     assert.equal(notFoundRes.status, 404);
   } finally {
     server.close();

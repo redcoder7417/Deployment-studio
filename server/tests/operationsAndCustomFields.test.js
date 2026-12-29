@@ -7,6 +7,7 @@ import path from 'node:path';
 import axios from 'axios';
 
 import env from '../src/config/env.js';
+import { apiFetch } from './testAuth.js';
 import { closeDatabase } from '../src/config/database.js';
 import app from '../src/app.js';
 import { encryptSecret } from '../src/services/cryptoService.js';
@@ -71,7 +72,7 @@ test('operationRegistry registers, lists, cancels operations, and POST /api/oper
   // HTTP endpoint test for /operations/:operationId/cancel
   await withMockedTestEnv(async ({ baseUrl }) => {
     const active = registerOperation('op-http-abort-1', { label: 'HTTP Op' });
-    const cancelResp = await fetch(`${baseUrl}/operations/op-http-abort-1/cancel`, {
+    const cancelResp = await apiFetch(`${baseUrl}/operations/op-http-abort-1/cancel`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reason: 'User clicked Terminate Process' }),
@@ -135,7 +136,7 @@ test('Two-step CustomField REST API and service fetch fields by object without e
     });
 
     // Step 2 endpoint: /objects/:objectName/fields
-    const acctHttp = await fetch(
+    const acctHttp = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/objects/Account/fields`
     );
     const acctBody = await acctHttp.json();
@@ -149,7 +150,7 @@ test('Two-step CustomField REST API and service fetch fields by object without e
     assert.equal(acctBody.data.components[0].metadataType, 'CustomField');
 
     // Second object should store its own cache without marking Account fields Deleted
-    const contactHttp = await fetch(
+    const contactHttp = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/components?type=CustomField&objectName=Contact`
     );
     const contactBody = await contactHttp.json();
@@ -175,7 +176,7 @@ test('Two-step CustomField REST API and service fetch fields by object without e
     assert.equal(cachedServiceRes.count, 2);
 
     // Validation check for invalid objectName
-    const badHttp = await fetch(
+    const badHttp = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/objects/Invalid*Obj/fields`
     );
     const badBody = await badHttp.json();

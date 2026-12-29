@@ -1,4 +1,5 @@
-const { app, BrowserWindow, dialog, Menu, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } = require('electron');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -15,6 +16,8 @@ if (process.platform === 'win32') {
 let mainWindow = null;
 let httpServer = null;
 let serverPort = 5000;
+let desktopApiToken = null;
+let clearApiTokenFn = null;
 let closeBackendDbFn = null;
 let clearRuntimeMasterKeyFn = null;
 let isQuitting = false;
@@ -112,12 +115,21 @@ async function startInProcessBackend() {
 
   // Set runtime directories before loading server/src/config/env.js
   process.env.NODE_ENV = 'production';
+  process.env.HOST = '127.0.0.1';
   process.env.PORT = String(serverPort);
   process.env.CLIENT_URL = `http://localhost:${serverPort}`;
   process.env.CLIENT_DIST_PATH = clientDistPath;
   process.env.DEPLOY_STUDIO_DATA_DIR = userDataDir;
+  process.env.DEPLOY_STUDIO_DESKTOP = '1';
   // Desktop mode uses DPAPI-protected device-key.enc exclusively, never plaintext env fallback
   delete process.env.ENCRYPTION_KEY;
+
+  desktopApiToken = crypto.randomBytes(32).toString('hex');
+  const apiSecMod = await import(
+    pathToFileURL(path.join(serverRoot, 'src', 'config', 'apiSecurity.js')).href
+  );
+  apiSecMod.setApiAuthToken(desktopApiToken);
+  clearApiTokenFn = () => apiSecMod.setApiAuthToken(null);
 
   const cryptoMod = await import(
     pathToFileURL(path.join(serverRoot, 'src', 'services', 'cryptoService.js')).href
@@ -162,6 +174,14 @@ async function startInProcessBackend() {
 }
 
 function stopInProcessBackend() {
+  desktopApiToken = null;
+  if (typeof clearApiTokenFn === 'function') {
+    try {
+      clearApiTokenFn();
+    } catch {
+      // Ignore cleanup error
+    }
+  }
   if (typeof clearRuntimeMasterKeyFn === 'function') {
     try {
       clearRuntimeMasterKeyFn();
@@ -229,6 +249,20 @@ if (!gotSingleInstanceLock) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
     }
+  });
+
+  ipcMain.handle('deploy-studio:get-api-token', (event) => {
+    const senderUrl = event.senderFrame?.url || '';
+    const allowedPrefixLocal = `http://localhost:${serverPort}/`;
+    const allowedPrefixLoopback = `http://127.0.0.1:${serverPort}/`;
+    if (
+      !desktopApiToken ||
+      (!senderUrl.startsWith(allowedPrefixLocal) &&
+        !senderUrl.startsWith(allowedPrefixLoopback))
+    ) {
+      return null;
+    }
+    return desktopApiToken;
   });
 
   app.whenReady().then(async () => {

@@ -7,6 +7,7 @@ import path from 'node:path';
 import axios from 'axios';
 
 import env from '../src/config/env.js';
+import { apiFetch } from './testAuth.js';
 import { closeDatabase } from '../src/config/database.js';
 import app from '../src/app.js';
 import { encryptSecret } from '../src/services/cryptoService.js';
@@ -140,7 +141,7 @@ test('DS-004 tracks inventory lifecycle (Added/Updated/Deleted), incremental syn
     });
 
     // Phase 1: Initial full sync
-    const res1 = await fetch(
+    const res1 = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/components?type=ApexClass`
     );
     assert.equal(res1.status, 200);
@@ -151,7 +152,7 @@ test('DS-004 tracks inventory lifecycle (Added/Updated/Deleted), incremental syn
 
     // Phase 2: Incremental refresh
     phase = 2;
-    const res2 = await fetch(
+    const res2 = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/components?type=ApexClass&refresh=true&refreshMode=incremental`
     );
     assert.equal(res2.status, 200);
@@ -168,7 +169,7 @@ test('DS-004 tracks inventory lifecycle (Added/Updated/Deleted), incremental syn
     assert.equal(classA.apiVersion, 62);
 
     // includeDeleted=true surfaces ClassB with inventoryState: 'Deleted'
-    const resDel = await fetch(
+    const resDel = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/components?type=ApexClass&includeDeleted=true`
     );
     const bodyDel = await resDel.json();
@@ -177,7 +178,7 @@ test('DS-004 tracks inventory lifecycle (Added/Updated/Deleted), incremental syn
     assert.ok(classB.deletedAt);
 
     // History endpoint returns both syncs
-    const histRes = await fetch(
+    const histRes = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/history?type=ApexClass`
     );
     assert.equal(histRes.status, 200);
@@ -291,7 +292,7 @@ test('DS-004 cross-org availability checks both orgs, matches Flow versions, com
       },
     ]);
 
-    const availRes = await fetch(`${baseUrl}/metadata/availability`, {
+    const availRes = await apiFetch(`${baseUrl}/metadata/availability`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -325,7 +326,7 @@ test('DS-004 cross-org availability checks both orgs, matches Flow versions, com
 
     // Partial failure: Target Flow throws 403 -> status must be UNVERIFIED, not Missing!
     failTargetFlow = true;
-    const partialRes = await fetch(`${baseUrl}/metadata/availability`, {
+    const partialRes = await apiFetch(`${baseUrl}/metadata/availability`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -343,7 +344,7 @@ test('DS-004 cross-org availability checks both orgs, matches Flow versions, com
     assert.match(partialBody.data.results[0].target.error, /No Flow access/);
 
     // Same org validation
-    const sameOrgRes = await fetch(`${baseUrl}/metadata/availability`, {
+    const sameOrgRes = await apiFetch(`${baseUrl}/metadata/availability`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

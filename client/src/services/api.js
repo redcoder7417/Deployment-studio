@@ -15,6 +15,37 @@ function resolveDefaultApiBaseUrl() {
 const API_BASE_URL = resolveDefaultApiBaseUrl();
 
 let currentOperationContext = null;
+let cachedApiToken = null;
+
+async function resolveApiToken() {
+  if (cachedApiToken) return cachedApiToken;
+
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.deployStudioDesktop?.getApiToken === 'function'
+  ) {
+    try {
+      const token = await window.deployStudioDesktop.getApiToken();
+      if (token) {
+        cachedApiToken = token;
+        return cachedApiToken;
+      }
+    } catch {
+      // Ignore IPC lookup failure outside desktop frame
+    }
+  }
+
+  if (typeof document !== 'undefined') {
+    const meta = document.querySelector('meta[name="ds-api-token"]');
+    const content = meta?.getAttribute('content')?.trim();
+    if (content) {
+      cachedApiToken = content;
+      return cachedApiToken;
+    }
+  }
+
+  return null;
+}
 
 export function setCurrentOperationContext(ctx) {
   currentOperationContext = ctx || null;
@@ -43,7 +74,15 @@ const api = axios.create({
   },
 });
 
-api.interceptors.request.use((config) => {
+api.interceptors.request.use(async (config) => {
+  const token = await resolveApiToken();
+  if (token) {
+    config.headers = config.headers || {};
+    if (!config.headers['X-Deploy-Studio-Token']) {
+      config.headers['X-Deploy-Studio-Token'] = token;
+    }
+  }
+
   if (!config?.skipOperationContext) {
     const activeOpId = config?.operationId || currentOperationContext?.operationId;
     const activeSignal = config?.signal || currentOperationContext?.signal;

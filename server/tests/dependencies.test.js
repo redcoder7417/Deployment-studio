@@ -7,6 +7,7 @@ import path from 'node:path';
 import axios from 'axios';
 
 import env from '../src/config/env.js';
+import { apiFetch } from './testAuth.js';
 import { closeDatabase } from '../src/config/database.js';
 import app from '../src/app.js';
 import { createOrganizationRecord } from '../src/services/organizationStore.js';
@@ -366,7 +367,7 @@ test('DS-009 REST API analyzes package dependencies, checks Target Org inventory
       },
     ]);
 
-    const createPkgRes = await fetch(`${baseUrl}/packages`, {
+    const createPkgRes = await apiFetch(`${baseUrl}/packages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -402,7 +403,7 @@ test('DS-009 REST API analyzes package dependencies, checks Target Org inventory
     });
 
     // POST /api/dependencies/analyze
-    const analyzeRes = await fetch(`${baseUrl}/dependencies/analyze`, {
+    const analyzeRes = await apiFetch(`${baseUrl}/dependencies/analyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -433,21 +434,21 @@ test('DS-009 REST API analyzes package dependencies, checks Target Org inventory
     assert.equal(invoiceEdge.existsInTargetOrg, true);
 
     // GET /api/dependencies?packageId=...
-    const listRes = await fetch(`${baseUrl}/dependencies?packageId=${pkg.packageId}`);
+    const listRes = await apiFetch(`${baseUrl}/dependencies?packageId=${pkg.packageId}`);
     assert.equal(listRes.status, 200);
     const listBody = await listRes.json();
     assert.equal(listBody.data.length, 1);
     assert.equal(listBody.data[0].analysisId, data.analysisId);
 
     // GET /api/dependencies/:analysisId
-    const getRes = await fetch(`${baseUrl}/dependencies/${data.analysisId}`);
+    const getRes = await apiFetch(`${baseUrl}/dependencies/${data.analysisId}`);
     assert.equal(getRes.status, 200);
     const getBody = await getRes.json();
     assert.equal(getBody.data.analysisId, data.analysisId);
     assert.equal(getBody.data.edges.length, data.edges.length);
 
     // GET /api/dependencies/:analysisId/graph
-    const graphRes = await fetch(`${baseUrl}/dependencies/${data.analysisId}/graph`);
+    const graphRes = await apiFetch(`${baseUrl}/dependencies/${data.analysisId}/graph`);
     assert.equal(graphRes.status, 200);
     const graphBody = await graphRes.json();
     assert.equal(graphBody.success, true);
@@ -456,26 +457,26 @@ test('DS-009 REST API analyzes package dependencies, checks Target Org inventory
     assert.equal(graphBody.data.summary.cycleCount, 0);
 
     // DELETE /api/dependencies/:analysisId
-    const delRes = await fetch(`${baseUrl}/dependencies/${data.analysisId}`, {
+    const delRes = await apiFetch(`${baseUrl}/dependencies/${data.analysisId}`, {
       method: 'DELETE',
     });
     assert.equal(delRes.status, 200);
 
-    const notFoundRes = await fetch(`${baseUrl}/dependencies/${data.analysisId}`);
+    const notFoundRes = await apiFetch(`${baseUrl}/dependencies/${data.analysisId}`);
     assert.equal(notFoundRes.status, 404);
 
-    const missingGraphRes = await fetch(`${baseUrl}/dependencies/${data.analysisId}/graph`);
+    const missingGraphRes = await apiFetch(`${baseUrl}/dependencies/${data.analysisId}/graph`);
     assert.equal(missingGraphRes.status, 404);
 
     // Validation errors
-    const badRes = await fetch(`${baseUrl}/dependencies/analyze`, {
+    const badRes = await apiFetch(`${baseUrl}/dependencies/analyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sourceOrgId: srcOrg.id, components: [] }),
     });
     assert.equal(badRes.status, 400);
 
-    const missingOrgRes = await fetch(`${baseUrl}/dependencies/analyze`, {
+    const missingOrgRes = await apiFetch(`${baseUrl}/dependencies/analyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

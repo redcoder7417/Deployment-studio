@@ -8,6 +8,7 @@ import axios from 'axios';
 import JSZip from 'jszip';
 
 import env from '../src/config/env.js';
+import { apiFetch } from './testAuth.js';
 import { closeDatabase } from '../src/config/database.js';
 import app from '../src/app.js';
 import { encryptSecret } from '../src/services/cryptoService.js';
@@ -182,7 +183,7 @@ test('Metadata REST API endpoints handle discovery, listing, tooling fallback, r
     });
 
     // 1. Discover metadata types (also exercises expired token auto-refresh)
-    const typesRes = await fetch(
+    const typesRes = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/types`
     );
     assert.equal(typesRes.status, 200);
@@ -193,7 +194,7 @@ test('Metadata REST API endpoints handle discovery, listing, tooling fallback, r
     assert.equal(typesBody.data[0].supported, true);
 
     // 1b. Metadata catalog endpoint
-    const catalogRes = await fetch(`${baseUrl}/metadata/catalog`);
+    const catalogRes = await apiFetch(`${baseUrl}/metadata/catalog`);
     assert.equal(catalogRes.status, 200);
     const catalogBody = await catalogRes.json();
     assert.ok(catalogBody.data.categories.length >= 8);
@@ -204,7 +205,7 @@ test('Metadata REST API endpoints handle discovery, listing, tooling fallback, r
     assert.ok(catalogBody.data.types.some((t) => t.name === 'AnalyticsDashboard'));
 
     // 2. List ApexClass components with Tooling enrichment
-    const listRes = await fetch(
+    const listRes = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/components?type=ApexClass`
     );
     assert.equal(listRes.status, 200);
@@ -216,7 +217,7 @@ test('Metadata REST API endpoints handle discovery, listing, tooling fallback, r
 
     // 3. Tooling API failure still preserves Metadata API results on refresh
     simulateToolingFailure = true;
-    const degradedRes = await fetch(
+    const degradedRes = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/components?type=ApexClass&refresh=true`
     );
     assert.equal(degradedRes.status, 200);
@@ -226,7 +227,7 @@ test('Metadata REST API endpoints handle discovery, listing, tooling fallback, r
     assert.equal(degradedBody.data.warnings.length, 1);
 
     // 4. Retrieve component XML synchronously & inspect job status
-    const retrieveRes = await fetch(
+    const retrieveRes = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/retrieve`,
       {
         method: 'POST',
@@ -246,7 +247,7 @@ test('Metadata REST API endpoints handle discovery, listing, tooling fallback, r
     );
 
     const jobId = retrieveBody.data.job.jobId;
-    const jobRes = await fetch(
+    const jobRes = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/retrieve/${jobId}`
     );
     assert.equal(jobRes.status, 200);
@@ -254,7 +255,7 @@ test('Metadata REST API endpoints handle discovery, listing, tooling fallback, r
     assert.equal(jobBody.data.status, 'Completed');
 
     // 5. Get component details (includes cached XML)
-    const detailRes = await fetch(
+    const detailRes = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/components/ApexClass/AccountService`
     );
     assert.equal(detailRes.status, 200);
@@ -263,22 +264,22 @@ test('Metadata REST API endpoints handle discovery, listing, tooling fallback, r
     assert.match(detailBody.data.metaXml, /<apiVersion>62\.0<\/apiVersion>/);
 
     // 6. Error handling: invalid orgId, unsupported type, missing params
-    const notFoundRes = await fetch(
+    const notFoundRes = await apiFetch(
       `${baseUrl}/organizations/missing-org/metadata/types`
     );
     assert.equal(notFoundRes.status, 404);
 
-    const unsupportedRes = await fetch(
+    const unsupportedRes = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/components?type=UnknownType`
     );
     assert.equal(unsupportedRes.status, 400);
 
-    const missingTypeRes = await fetch(
+    const missingTypeRes = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/components`
     );
     assert.equal(missingTypeRes.status, 400);
 
-    const badRetrieveRes = await fetch(
+    const badRetrieveRes = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/retrieve`,
       {
         method: 'POST',
@@ -343,7 +344,7 @@ test('Supports folder-based metadata (Report) and dynamically discovered org met
       throw new Error('Unexpected POST');
     });
 
-    const reportRes = await fetch(
+    const reportRes = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/components?type=Report`
     );
     assert.equal(reportRes.status, 200);
@@ -351,7 +352,7 @@ test('Supports folder-based metadata (Report) and dynamically discovered org met
     assert.equal(reportBody.data.count, 1);
     assert.equal(reportBody.data.components[0].fullName, 'Sales_Reports/Pipeline_Q4');
 
-    const dynRes = await fetch(
+    const dynRes = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/components?type=CustomBrandNewType`
     );
     assert.equal(dynRes.status, 200);
@@ -405,7 +406,7 @@ test('Marks childXmlNames (CustomField, ValidationRule, WorkflowRule) supported 
       throw new Error('Unexpected POST');
     });
 
-    const typesRes = await fetch(`${baseUrl}/organizations/${org.id}/metadata/types`);
+    const typesRes = await apiFetch(`${baseUrl}/organizations/${org.id}/metadata/types`);
     assert.equal(typesRes.status, 200);
     const typesBody = await typesRes.json();
     const byName = new Map(typesBody.data.map((item) => [item.name, item]));
@@ -415,7 +416,7 @@ test('Marks childXmlNames (CustomField, ValidationRule, WorkflowRule) supported 
     assert.equal(byName.get('WorkflowRule').supported, true);
     assert.equal(byName.get('WorkflowOutboundMessage').supported, true);
 
-    const fieldRes = await fetch(
+    const fieldRes = await apiFetch(
       `${baseUrl}/organizations/${org.id}/metadata/components?type=CustomField`
     );
     assert.equal(fieldRes.status, 200);

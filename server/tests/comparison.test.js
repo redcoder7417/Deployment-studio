@@ -8,6 +8,7 @@ import axios from 'axios';
 import JSZip from 'jszip';
 
 import env from '../src/config/env.js';
+import { apiFetch } from './testAuth.js';
 import { closeDatabase } from '../src/config/database.js';
 import app from '../src/app.js';
 import { encryptSecret } from '../src/services/cryptoService.js';
@@ -202,7 +203,7 @@ test('DS-005 REST API runs org comparison, handles unsupported types, persists r
     });
 
     // 1. Run comparison for ApexClass + Flow (Flow unsupported in target)
-    const runRes = await fetch(`${baseUrl}/comparisons`, {
+    const runRes = await apiFetch(`${baseUrl}/comparisons`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -223,13 +224,13 @@ test('DS-005 REST API runs org comparison, handles unsupported types, persists r
     assert.equal(cmp.summary.totalCompared, 3);
 
     // 2. List saved comparisons
-    const listRes = await fetch(`${baseUrl}/comparisons`);
+    const listRes = await apiFetch(`${baseUrl}/comparisons`);
     assert.equal(listRes.status, 200);
     const listBody = await listRes.json();
     assert.equal(listBody.data.length, 1);
 
     // 3. Get filtered comparison details
-    const detailRes = await fetch(
+    const detailRes = await apiFetch(
       `${baseUrl}/comparisons/${cmp.comparisonId}?changeType=Added`
     );
     assert.equal(detailRes.status, 200);
@@ -238,7 +239,7 @@ test('DS-005 REST API runs org comparison, handles unsupported types, persists r
     assert.equal(detailBody.data.items[0].fullName, 'NewDevHelper');
 
     // 4. Component-level XML diff
-    const compDiffRes = await fetch(`${baseUrl}/comparisons/component`, {
+    const compDiffRes = await apiFetch(`${baseUrl}/comparisons/component`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -257,7 +258,7 @@ test('DS-005 REST API runs org comparison, handles unsupported types, persists r
     assert.equal(compDiffBody.data.diff.stats.removedLines, 1);
 
     // 4b. Export comparison results (CSV and JSON)
-    const csvRes = await fetch(
+    const csvRes = await apiFetch(
       `${baseUrl}/comparisons/${cmp.comparisonId}/export?format=csv`
     );
     assert.equal(csvRes.status, 200);
@@ -266,20 +267,20 @@ test('DS-005 REST API runs org comparison, handles unsupported types, persists r
     assert.match(csvText, /Metadata Type,Component API Name,Change Type/);
     assert.match(csvText, /AccountService/);
 
-    const jsonRes = await fetch(
+    const jsonRes = await apiFetch(
       `${baseUrl}/comparisons/${cmp.comparisonId}/export?format=json&changeType=Added`
     );
     assert.equal(jsonRes.status, 200);
     const jsonExported = JSON.parse(await jsonRes.text());
     assert.equal(jsonExported.items.length, 1);
 
-    const badFormatRes = await fetch(
+    const badFormatRes = await apiFetch(
       `${baseUrl}/comparisons/${cmp.comparisonId}/export?format=xml`
     );
     assert.equal(badFormatRes.status, 400);
 
     // 5. Validation & delete
-    const sameOrgRes = await fetch(`${baseUrl}/comparisons`, {
+    const sameOrgRes = await apiFetch(`${baseUrl}/comparisons`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -289,12 +290,12 @@ test('DS-005 REST API runs org comparison, handles unsupported types, persists r
     });
     assert.equal(sameOrgRes.status, 400);
 
-    const delRes = await fetch(`${baseUrl}/comparisons/${cmp.comparisonId}`, {
+    const delRes = await apiFetch(`${baseUrl}/comparisons/${cmp.comparisonId}`, {
       method: 'DELETE',
     });
     assert.equal(delRes.status, 200);
 
-    const missingRes = await fetch(`${baseUrl}/comparisons/${cmp.comparisonId}`);
+    const missingRes = await apiFetch(`${baseUrl}/comparisons/${cmp.comparisonId}`);
     assert.equal(missingRes.status, 404);
   });
 });

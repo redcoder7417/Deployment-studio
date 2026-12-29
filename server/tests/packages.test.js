@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import env from '../src/config/env.js';
+import { apiFetch } from './testAuth.js';
 import { closeDatabase } from '../src/config/database.js';
 import app from '../src/app.js';
 import { saveComparisonRun } from '../src/modules/comparison/comparison.store.js';
@@ -75,13 +76,13 @@ test('packageXml.generator builds sorted, escaped package.xml and validator dedu
 
 test('DS-007 package REST endpoints return config, generate manifest, and import from comparison', async () => {
   await withTempPkgEnv(async ({ baseUrl }) => {
-    const configRes = await fetch(`${baseUrl}/packages/config`);
+    const configRes = await apiFetch(`${baseUrl}/packages/config`);
     assert.equal(configRes.status, 200);
     const configBody = await configRes.json();
     assert.ok(configBody.data.defaultApiVersion);
     assert.ok(configBody.data.metadataTypes.length >= 70);
 
-    const manifestRes = await fetch(`${baseUrl}/packages/manifest`, {
+    const manifestRes = await apiFetch(`${baseUrl}/packages/manifest`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -149,7 +150,7 @@ test('DS-007 package REST endpoints return config, generate manifest, and import
       ],
     });
 
-    const fromCmpRes = await fetch(`${baseUrl}/packages/from-comparison`, {
+    const fromCmpRes = await apiFetch(`${baseUrl}/packages/from-comparison`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -166,7 +167,7 @@ test('DS-007 package REST endpoints return config, generate manifest, and import
     assert.doesNotMatch(fromCmpBody.data.packageXml, /OldClass/);
     assert.doesNotMatch(fromCmpBody.data.packageXml, /SameClass/);
 
-    const missingCmpRes = await fetch(`${baseUrl}/packages/from-comparison`, {
+    const missingCmpRes = await apiFetch(`${baseUrl}/packages/from-comparison`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ comparisonId: 'cmp-missing' }),
@@ -221,7 +222,7 @@ test('DS-008 package management CRUD, versioning, restore, import, export, and v
     });
 
     // 1. Create package v1
-    const createRes = await fetch(`${baseUrl}/packages`, {
+    const createRes = await apiFetch(`${baseUrl}/packages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -242,7 +243,7 @@ test('DS-008 package management CRUD, versioning, restore, import, export, and v
     assert.equal(created.targetOrg.alias, 'uat');
 
     // 2. Edit package -> creates v2
-    const updateRes = await fetch(`${baseUrl}/packages/${created.packageId}`, {
+    const updateRes = await apiFetch(`${baseUrl}/packages/${created.packageId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -264,7 +265,7 @@ test('DS-008 package management CRUD, versioning, restore, import, export, and v
     assert.equal(updated.componentCount, 2);
 
     // 3. List versions (with delta diff), check no-op guard, & restore v1 -> creates v3
-    const versRes = await fetch(`${baseUrl}/packages/${created.packageId}/versions`);
+    const versRes = await apiFetch(`${baseUrl}/packages/${created.packageId}/versions`);
     assert.equal(versRes.status, 200);
     const versBody = await versRes.json();
     assert.equal(versBody.data.length, 2);
@@ -274,7 +275,7 @@ test('DS-008 package management CRUD, versioning, restore, import, export, and v
     assert.equal(versBody.data[0].diff.addedComponents[0].fullName, 'InvoiceTrigger');
 
     // No-op edit without changeNote does not create duplicate empty version
-    const noopRes = await fetch(`${baseUrl}/packages/${created.packageId}`, {
+    const noopRes = await apiFetch(`${baseUrl}/packages/${created.packageId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -294,7 +295,7 @@ test('DS-008 package management CRUD, versioning, restore, import, export, and v
     assert.equal(noopBody.currentVersion, 2);
     assert.equal(noopBody.unchanged, true);
 
-    const restoreRes = await fetch(
+    const restoreRes = await apiFetch(
       `${baseUrl}/packages/${created.packageId}/versions/1/restore`,
       { method: 'POST' }
     );
@@ -304,14 +305,14 @@ test('DS-008 package management CRUD, versioning, restore, import, export, and v
     assert.equal(restored.componentCount, 1);
 
     // 4. Export v2 as XML and v3 as JSON
-    const expXmlRes = await fetch(
+    const expXmlRes = await apiFetch(
       `${baseUrl}/packages/${created.packageId}/export?format=xml&version=2`
     );
     assert.equal(expXmlRes.status, 200);
     const expXmlText = await expXmlRes.text();
     assert.match(expXmlText, /<members>InvoiceTrigger<\/members>/);
 
-    const expJsonRes = await fetch(
+    const expJsonRes = await apiFetch(
       `${baseUrl}/packages/${created.packageId}/export?format=json`
     );
     assert.equal(expJsonRes.status, 200);
@@ -319,7 +320,7 @@ test('DS-008 package management CRUD, versioning, restore, import, export, and v
     assert.equal(expJson.activeVersion, 3);
 
     // 5. Import package.xml and save directly
-    const importRes = await fetch(`${baseUrl}/packages/import`, {
+    const importRes = await apiFetch(`${baseUrl}/packages/import`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -333,7 +334,7 @@ test('DS-008 package management CRUD, versioning, restore, import, export, and v
     assert.equal(importBody.data.package.componentCount, 2);
 
     // 6. Validate package structure
-    const valRes = await fetch(`${baseUrl}/packages/validate`, {
+    const valRes = await apiFetch(`${baseUrl}/packages/validate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -347,15 +348,15 @@ test('DS-008 package management CRUD, versioning, restore, import, export, and v
     assert.equal((await valRes.json()).data.valid, true);
 
     // 7. List & delete package
-    const listRes = await fetch(`${baseUrl}/packages`);
+    const listRes = await apiFetch(`${baseUrl}/packages`);
     assert.equal((await listRes.json()).data.length, 2);
 
-    const delRes = await fetch(`${baseUrl}/packages/${created.packageId}`, {
+    const delRes = await apiFetch(`${baseUrl}/packages/${created.packageId}`, {
       method: 'DELETE',
     });
     assert.equal(delRes.status, 200);
 
-    const missingRes = await fetch(`${baseUrl}/packages/${created.packageId}`);
+    const missingRes = await apiFetch(`${baseUrl}/packages/${created.packageId}`);
     assert.equal(missingRes.status, 404);
   });
 });

@@ -8,6 +8,7 @@ import axios from 'axios';
 import JSZip from 'jszip';
 
 import env from '../src/config/env.js';
+import { apiFetch } from './testAuth.js';
 import { closeDatabase } from '../src/config/database.js';
 import app from '../src/app.js';
 import { createOrganizationRecord } from '../src/services/organizationStore.js';
@@ -107,7 +108,7 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
     const prodOrg = await seedOrg('Prod Org', 'PROD', 'Production');
 
     // Create saved package
-    const pkgRes = await fetch(`${baseUrl}/packages`, {
+    const pkgRes = await apiFetch(`${baseUrl}/packages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -125,7 +126,7 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
     const pkg = (await pkgRes.json()).data;
 
     // 1. DS-011 Risk Analysis
-    const riskRes = await fetch(`${baseUrl}/risk/analyze`, {
+    const riskRes = await apiFetch(`${baseUrl}/risk/analyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -141,7 +142,7 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
     assert.ok(risk.findings.some((f) => f.category === 'Environment'));
 
     // 2. DS-013 Confirmation Guard blocks non-checkOnly deployment without confirmDeploy: true
-    const unconfirmedRes = await fetch(`${baseUrl}/deployments`, {
+    const unconfirmedRes = await apiFetch(`${baseUrl}/deployments`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -263,7 +264,7 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
     assert.equal(failJob.componentsErrors, 1);
 
     // 4. DS-016 Excel .xlsx Workbook export contains Summary, Component Results, and Metadata Type sheets
-    const xlsxRes = await fetch(`${baseUrl}/tracker/export?format=xlsx`);
+    const xlsxRes = await apiFetch(`${baseUrl}/tracker/export?format=xlsx`);
     assert.equal(xlsxRes.status, 200);
     const xlsxBuffer = Buffer.from(await xlsxRes.arrayBuffer());
     const zip = await JSZip.loadAsync(xlsxBuffer);
@@ -278,7 +279,7 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
     assert.ok(directBuf.byteLength > 500);
 
     // 5. DS-017 Analytics endpoint
-    const analyticsRes = await fetch(`${baseUrl}/deployments/analytics`);
+    const analyticsRes = await apiFetch(`${baseUrl}/deployments/analytics`);
     assert.equal(analyticsRes.status, 200);
     const analytics = (await analyticsRes.json()).data;
     assert.equal(analytics.summary.totalJobs, 2);
@@ -286,7 +287,7 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
     assert.equal(analytics.frequentlyFailingComponents[0].fullName, 'OrderController');
 
     // 6. DS-018 / DS-019 / DS-020 Settings + Error Analysis + AI Assist
-    const putSetRes = await fetch(`${baseUrl}/settings`, {
+    const putSetRes = await apiFetch(`${baseUrl}/settings`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -440,7 +441,7 @@ test('chatWithAppAgent and POST /api/ai/agent explore orgs, metadata, XML, and r
     assert.ok(capturedPrompt.includes('OrderHelper'));
 
     // Also test REST endpoint in offline mode
-    const apiRes = await fetch(`${baseUrl}/ai/agent`, {
+    const apiRes = await apiFetch(`${baseUrl}/ai/agent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

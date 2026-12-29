@@ -14,6 +14,7 @@ const dataDir =
   path.join(serverRoot, 'data');
 
 const env = {
+  host: process.env.HOST || '127.0.0.1',
   port: Number(process.env.PORT) || 5000,
   nodeEnv: process.env.NODE_ENV || 'development',
   hasExplicitClientUrl: Boolean(process.env.CLIENT_URL),
