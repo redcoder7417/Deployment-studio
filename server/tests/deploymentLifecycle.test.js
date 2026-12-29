@@ -617,6 +617,7 @@ test('Phase 2.1 & 2.4: Enforces requireValidationBeforeProd (same content), defa
         operationType: 'deployment',
         checkOnly: false,
         confirmDeploy: true,
+        confirmOrgName: prod.name,
         apiVersion: '64.0',
         components: pkgComponents,
         waitForCompletion: true,
@@ -1026,5 +1027,177 @@ test('Phase 4.3: Destructive changes generate destructiveChanges.xml ZIP, enforc
     assert.ok(!pkgXml.includes('ObsoleteHelper'));
     assert.match(destrXml, /<members>ObsoleteHelper<\/members>/);
     assert.match(destrXml, /<members>Account\.Legacy_Code__c<\/members>/);
+  });
+});
+
+test('Phase 4.4: Production guardrails require org name confirmation, default to RunLocalTests, and block Critical risk unless overridden', async () => {
+  await withTempDeployEnv(async () => {
+    const { src } = await seedOrgs();
+    const prod = await createOrganizationRecord({
+      name: 'ACME Production',
+      alias: 'acme-prod',
+      environmentType: 'Production',
+      connectionMethod: 'Access Token',
+      instanceUrl: 'https://prod.my.salesforce.com',
+      organizationId: '00D000000000099',
+      username: 'prod@example.com',
+      connectionStatus: 'Connected',
+      encryptedAccessToken: encryptSecret('tok-prod'),
+    });
+
+    // Use enough high-impact components so analyzePackageRisk scores >= 75 (Critical)
+    const criticalComponents = [
+      { metadataType: 'Profile', fullName: 'Admin' },
+      { metadataType: 'PermissionSet', fullName: 'Super_Access' },
+      { metadataType: 'Flow', fullName: 'Billing_Master_Flow' },
+      { metadataType: 'ApexTrigger', fullName: 'AccountTrigger' },
+      { metadataType: 'ApexClass', fullName: 'BillingEngine' },
+      { metadataType: 'SharingRules', fullName: 'Account' },
+    ];
+
+    // Pre-satisfy validation guardrail with matching components
+    await startValidationOrDeployment(
+      {
+        sourceOrgId: src.id,
+        targetOrgId: prod.id,
+        operationType: 'validation',
+        checkOnly: true,
+        testLevel: 'RunLocalTests',
+        apiVersion: '64.0',
+        components: criticalComponents,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://prod.my.salesforce.com', accessToken: 'tok' }),
+        retrieveZipFn: async () => ({
+          zipFileBase64: 'UEsDBAoAAAAA',
+          files: [],
+          fileProperties: criticalComponents.map((c) => ({
+            type: c.metadataType,
+            fullName: c.fullName,
+          })),
+          messages: [],
+          totalBytes: 100,
+        }),
+        startDeployFn: async () => ({ asyncProcessId: '0AfVALCRIT1', done: false }),
+        checkDeployStatusFn: async () => ({
+          id: '0AfVALCRIT1',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: criticalComponents.length,
+          numberComponentErrors: 0,
+          numberTestsTotal: 2,
+          numberTestsCompleted: 2,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+
+    // 1. Missing confirmOrgName must reject
+    await assert.rejects(
+      () =>
+        startValidationOrDeployment({
+          sourceOrgId: src.id,
+          targetOrgId: prod.id,
+          operationType: 'deployment',
+          checkOnly: false,
+          confirmDeploy: true,
+          confirmOrgName: 'Wrong Org Name',
+          apiVersion: '64.0',
+          components: criticalComponents,
+        }),
+      (err) => err.code === 'PROD_ORG_NAME_CONFIRMATION_REQUIRED'
+    );
+
+    // 2. Critical risk must reject without an override reason
+    await assert.rejects(
+      () =>
+        startValidationOrDeployment({
+          sourceOrgId: src.id,
+          targetOrgId: prod.id,
+          operationType: 'deployment',
+          checkOnly: false,
+          confirmDeploy: true,
+          confirmOrgName: prod.name,
+          apiVersion: '64.0',
+          components: criticalComponents,
+        }),
+      (err) => err.code === 'CRITICAL_RISK_BLOCKED'
+    );
+
+    // 3. Explicit override reason allows deployment, defaults testLevel to RunLocalTests, and persists guardrail metadata
+    let capturedTestLevel = null;
+    const prodJob = await startValidationOrDeployment(
+      {
+        sourceOrgId: src.id,
+        targetOrgId: prod.id,
+        operationType: 'deployment',
+        checkOnly: false,
+        confirmDeploy: true,
+        confirmOrgName: prod.name,
+        criticalRiskOverrideReason: 'Approved emergency tax patch CHG-9001',
+        apiVersion: '64.0',
+        components: criticalComponents,
+        skipBackup: true,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://prod.my.salesforce.com', accessToken: 'tok' }),
+        retrieveZipFn: async () => ({
+          zipFileBase64: 'UEsDBAoAAAAA',
+          files: [],
+          fileProperties: criticalComponents.map((c) => ({
+            type: c.metadataType,
+            fullName: c.fullName,
+          })),
+          messages: [],
+          totalBytes: 100,
+        }),
+        startDeployFn: async ({ deployOptions }) => {
+          capturedTestLevel = deployOptions.testLevel;
+          return { asyncProcessId: '0AfPRODCRIT1', done: false };
+        },
+        checkDeployStatusFn: async () => ({
+          id: '0AfPRODCRIT1',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: criticalComponents.length,
+          numberComponentErrors: 0,
+          numberTestsTotal: 2,
+          numberTestsCompleted: 2,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+
+    assert.equal(prodJob.status, 'Succeeded');
+    assert.equal(capturedTestLevel, 'RunLocalTests');
+    assert.equal(prodJob.riskLevel, 'Critical');
+    assert.equal(prodJob.confirmedOrgName, prod.name);
+    assert.equal(
+      prodJob.riskOverrideReason,
+      'Approved emergency tax patch CHG-9001'
+    );
+    assert.ok(
+      prodJob.events.some(
+        (e) =>
+          e.stage === 'Critical Risk Override' &&
+          e.message.includes('CHG-9001')
+      )
+    );
   });
 });

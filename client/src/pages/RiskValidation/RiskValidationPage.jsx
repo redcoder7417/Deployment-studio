@@ -24,6 +24,7 @@ import DataTable from '../../components/common/DataTable';
 import StatusBadge from '../../components/common/StatusBadge';
 import LoadingState from '../../components/common/LoadingState';
 import EmptyState from '../../components/common/EmptyState';
+import Modal from '../../components/common/Modal';
 
 export default function RiskValidationPage() {
   const navigate = useNavigate();
@@ -56,6 +57,9 @@ export default function RiskValidationPage() {
   const [quickDeploying, setQuickDeploying] = useState(false);
   const [validationJob, setValidationJob] = useState(null);
   const [quickDeployJob, setQuickDeployJob] = useState(null);
+  const [quickDeployModalOpen, setQuickDeployModalOpen] = useState(false);
+  const [typedQdOrgName, setTypedQdOrgName] = useState('');
+  const [qdOverrideReason, setQdOverrideReason] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
   useEffect(() => {
@@ -234,15 +238,22 @@ export default function RiskValidationPage() {
     }
   };
 
-  const handleQuickDeploy = async () => {
-    if (!validationJob?.jobId || !validationJob?.quickDeployEligible) return;
+  const qdTargetOrg =
+    validationJob?.targetOrg || connectedOrgs.find((o) => o.id === targetOrgId);
+  const qdIsProd = qdTargetOrg?.environmentType === 'Production';
+  const qdIsCritical = qdIsProd && assessment?.riskLevel === 'Critical';
+
+  const executeQuickDeploy = async (extraPayload = {}) => {
+    if (!validationJob?.jobId) return;
     setQuickDeploying(true);
     setErrorMessage('');
     try {
       const res = await deploymentService.quickDeploy(validationJob.jobId, {
         confirmDeploy: true,
+        ...extraPayload,
       });
       setQuickDeployJob(res.data);
+      setQuickDeployModalOpen(false);
       setValidationJob((prev) =>
         prev ? { ...prev, quickDeployEligible: false } : prev
       );
@@ -251,6 +262,17 @@ export default function RiskValidationPage() {
     } finally {
       setQuickDeploying(false);
     }
+  };
+
+  const handleQuickDeploy = async () => {
+    if (!validationJob?.jobId || !validationJob?.quickDeployEligible) return;
+    if (qdIsProd) {
+      setTypedQdOrgName('');
+      setQdOverrideReason('');
+      setQuickDeployModalOpen(true);
+      return;
+    }
+    await executeQuickDeploy();
   };
 
   const findingColumns = [
@@ -633,6 +655,83 @@ export default function RiskValidationPage() {
           )}
         </>
       )}
+
+      <Modal
+        isOpen={quickDeployModalOpen}
+        onClose={() => setQuickDeployModalOpen(false)}
+        title="Confirm Production Quick Deploy"
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setQuickDeployModalOpen(false)}
+              className="stitch-btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={
+                quickDeploying ||
+                typedQdOrgName.trim() !== (qdTargetOrg?.name || '') ||
+                (qdIsCritical && qdOverrideReason.trim().length < 5)
+              }
+              onClick={() =>
+                executeQuickDeploy({
+                  confirmOrgName: typedQdOrgName.trim(),
+                  ...(qdIsCritical
+                    ? { criticalRiskOverrideReason: qdOverrideReason.trim() }
+                    : {}),
+                })
+              }
+              className="stitch-btn-primary"
+            >
+              {quickDeploying ? 'Quick Deploying...' : 'Confirm Quick Deploy'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs text-slate-700">
+          <p>
+            Confirm Quick Deploy into Production organization{' '}
+            <strong className="text-slate-900">{qdTargetOrg?.name}</strong>.
+          </p>
+          {qdIsCritical && (
+            <div>
+              <label
+                htmlFor="rv-qd-override"
+                className="mb-1 block font-semibold text-red-800"
+              >
+                Critical Risk Override Reason (required, min 5 characters)
+              </label>
+              <textarea
+                id="rv-qd-override"
+                rows={2}
+                value={qdOverrideReason}
+                onChange={(e) => setQdOverrideReason(e.target.value)}
+                className="w-full rounded border border-red-300 bg-white p-2 text-xs text-slate-900"
+              />
+            </div>
+          )}
+          <div>
+            <label
+              htmlFor="rv-qd-confirm-org"
+              className="mb-1 block font-semibold text-slate-900"
+            >
+              Type <code className="rounded bg-slate-100 px-1 font-mono">{qdTargetOrg?.name}</code> to confirm:
+            </label>
+            <input
+              id="rv-qd-confirm-org"
+              type="text"
+              value={typedQdOrgName}
+              onChange={(e) => setTypedQdOrgName(e.target.value)}
+              placeholder={qdTargetOrg?.name}
+              className="h-9 w-full rounded border border-amber-300 bg-white px-3 text-xs text-slate-900"
+            />
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

@@ -184,15 +184,26 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
     expect(await screen.findByText(/SF ID: 0AfVAL/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Quick Deploy/i }));
+    expect(await screen.findByText('Confirm Production Quick Deploy')).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/Type Prod Org to confirm/i), 'Prod Org');
+    await user.click(screen.getByRole('button', { name: /Confirm Quick Deploy/i }));
     await waitFor(() => {
       expect(deploymentService.quickDeploy).toHaveBeenCalledWith('job-val-2', {
         confirmDeploy: true,
+        confirmOrgName: 'Prod Org',
       });
     });
   });
 
   it('DeploymentsPage enforces confirmation modal before dispatching deployment', async () => {
     const user = userEvent.setup();
+    riskService.analyzeRisk.mockResolvedValue({
+      data: {
+        assessmentId: 'risk-critical-1',
+        riskScore: 82,
+        riskLevel: 'Critical',
+      },
+    });
     deploymentService.startJob.mockResolvedValue({
       data: {
         jobId: 'job-dep-1',
@@ -215,16 +226,39 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
       expect(screen.getByText(/Release Core \(v1 • 2 items\)/i)).toBeInTheDocument();
     });
 
+    // Production target should auto-default Test Level to RunLocalTests
+    await waitFor(() => {
+      expect(screen.getByLabelText('Test Level')).toHaveValue('RunLocalTests');
+    });
+
     await user.click(screen.getByRole('button', { name: /Deploy Package/i }));
     expect(await screen.findByText('Confirm Salesforce Metadata Deployment')).toBeInTheDocument();
 
+    const confirmBtn = screen.getByRole('button', { name: /Confirm & Deploy/i });
     const confirmCheckbox = screen.getByRole('checkbox', { name: /I confirm this deployment/i });
     await user.click(confirmCheckbox);
-    await user.click(screen.getByRole('button', { name: /Confirm & Deploy/i }));
+    expect(confirmBtn).toBeDisabled();
+
+    // Critical risk requires override reason AND typing exact Production org name
+    await user.type(
+      await screen.findByLabelText(/Critical Risk Override Reason/i),
+      'Approved emergency patch CHG-42'
+    );
+    expect(confirmBtn).toBeDisabled();
+
+    await user.type(screen.getByLabelText(/Type Prod Org to confirm Production deployment/i), 'Prod Org');
+    expect(confirmBtn).toBeEnabled();
+    await user.click(confirmBtn);
 
     await waitFor(() => {
       expect(deploymentService.startJob).toHaveBeenCalledWith(
-        expect.objectContaining({ checkOnly: false, confirmDeploy: true })
+        expect.objectContaining({
+          checkOnly: false,
+          confirmDeploy: true,
+          testLevel: 'RunLocalTests',
+          confirmOrgName: 'Prod Org',
+          criticalRiskOverrideReason: 'Approved emergency patch CHG-42',
+        })
       );
     });
     expect(await screen.findByText(/SF Async ID: 0AfDEP/i)).toBeInTheDocument();
@@ -232,6 +266,9 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
 
   it('DeploymentsPage supports Destructive Changes preview and typed confirmation', async () => {
     const user = userEvent.setup();
+    riskService.analyzeRisk.mockResolvedValue({
+      data: { assessmentId: 'risk-med-1', riskScore: 40, riskLevel: 'Medium' },
+    });
     deploymentService.previewDestructive.mockResolvedValue({
       data: {
         destructiveFileName: 'destructiveChanges.xml',
@@ -274,6 +311,7 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
     await user.click(screen.getByRole('checkbox', { name: /I confirm this destructive deletion/i }));
     expect(confirmBtn).toBeDisabled();
 
+    await user.type(screen.getByLabelText(/Type Prod Org to confirm Production deployment/i), 'Prod Org');
     await user.type(screen.getByLabelText(/Type DELETE Prod Org/i), 'DELETE Prod Org');
     expect(confirmBtn).toBeEnabled();
     await user.click(confirmBtn);
@@ -283,6 +321,7 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
         expect.objectContaining({
           operationType: 'destructive',
           confirmDestructiveText: 'DELETE Prod Org',
+          confirmOrgName: 'Prod Org',
         })
       );
     });

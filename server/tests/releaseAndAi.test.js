@@ -223,6 +223,7 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
         operationType: 'deployment',
         checkOnly: false,
         confirmDeploy: true,
+        confirmOrgName: prodOrg.name,
         testLevel: 'RunLocalTests',
         waitForCompletion: true,
       },

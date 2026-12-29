@@ -14,6 +14,7 @@ import { isCancelledError } from '../../services/api';
 import packageService from '../../services/packageService';
 import deploymentService from '../../services/deploymentService';
 import settingsService from '../../services/settingsService';
+import riskService from '../../services/riskService';
 import PageHeader from '../../components/common/PageHeader';
 import FilterDropdown from '../../components/common/FilterDropdown';
 import StatusBadge from '../../components/common/StatusBadge';
@@ -45,12 +46,17 @@ export default function DeploymentsPage() {
   const [targetOrgId, setTargetOrgId] = useState('');
   const [deploymentName, setDeploymentName] = useState('');
   const [testLevel, setTestLevel] = useState('NoTestRun');
+  const [testLevelTouched, setTestLevelTouched] = useState(false);
   const [runTestsInput, setRunTestsInput] = useState('');
   const [rollbackOnError, setRollbackOnError] = useState(true);
   const [ignoreWarnings, setIgnoreWarnings] = useState(false);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmChecked, setConfirmChecked] = useState(false);
+  const [typedProdOrgName, setTypedProdOrgName] = useState('');
+  const [prodRiskAssessment, setProdRiskAssessment] = useState(null);
+  const [prodRiskLoading, setProdRiskLoading] = useState(false);
+  const [criticalOverrideReason, setCriticalOverrideReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeJob, setActiveJob] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
@@ -72,7 +78,9 @@ export default function DeploymentsPage() {
       ?.then((res) => {
         if (cancelled || !res?.data) return;
         if (res.data.defaultTestLevel) {
-          setTestLevel(res.data.defaultTestLevel);
+          setTestLevel((prev) =>
+            testLevelTouched ? prev : res.data.defaultTestLevel
+          );
         }
         if (res.data.rollbackOnError !== undefined) {
           setRollbackOnError(Boolean(res.data.rollbackOnError));
@@ -153,6 +161,12 @@ export default function DeploymentsPage() {
 
   const targetOrg = connectedOrgs.find((o) => o.id === targetOrgId);
   const isProdTarget = targetOrg?.environmentType === 'Production';
+
+  useEffect(() => {
+    if (isProdTarget && !testLevelTouched && testLevel === 'NoTestRun') {
+      setTestLevel('RunLocalTests');
+    }
+  }, [isProdTarget, testLevelTouched, testLevel]);
   const hasDraft = packageDraft.components.length > 0;
   const usingDraft = selectedSource === '__DRAFT__';
 
@@ -225,9 +239,64 @@ export default function DeploymentsPage() {
     deployMode !== 'destructive' ||
     (expectedDestructiveText &&
       typedDestructiveConfirm.trim() === expectedDestructiveText);
+  const prodOrgConfirmValid =
+    !isProdTarget || typedProdOrgName.trim() === (targetOrg?.name || '');
+  const isCriticalProd =
+    isProdTarget && prodRiskAssessment?.riskLevel === 'Critical';
+  const criticalOverrideValid =
+    !isCriticalProd || criticalOverrideReason.trim().length >= 5;
+
+  const handleOpenConfirmModal = async () => {
+    setConfirmChecked(false);
+    setTypedDestructiveConfirm('');
+    setTypedProdOrgName('');
+    setCriticalOverrideReason('');
+    setProdRiskAssessment(null);
+    setConfirmOpen(true);
+
+    if (isProdTarget && riskService?.analyzeRisk) {
+      setProdRiskLoading(true);
+      try {
+        const riskPayload =
+          deployMode === 'destructive'
+            ? {
+                targetOrgId,
+                components: parsedDestructiveComponents,
+              }
+            : {
+                sourceOrgId,
+                targetOrgId,
+                ...(usingDraft
+                  ? {
+                      components: packageDraft.components.map((c) => ({
+                        metadataType: c.metadataType,
+                        fullName: c.fullName,
+                      })),
+                    }
+                  : { packageId: selectedSource }),
+              };
+        const res = await riskService.analyzeRisk(riskPayload);
+        if (res?.data) {
+          setProdRiskAssessment(res.data);
+        }
+      } catch {
+        // Non-fatal in modal preview; server still enforces Critical risk guardrail
+      } finally {
+        setProdRiskLoading(false);
+      }
+    }
+  };
 
   const handleConfirmAndDeploy = async () => {
-    if (!canDeploy || !confirmChecked || !destructiveConfirmValid) return;
+    if (
+      !canDeploy ||
+      !confirmChecked ||
+      !destructiveConfirmValid ||
+      !prodOrgConfirmValid ||
+      !criticalOverrideValid
+    ) {
+      return;
+    }
     setIsSubmitting(true);
     setErrorMessage('');
     try {
@@ -235,6 +304,14 @@ export default function DeploymentsPage() {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
+      const prodGuardrailFields = isProdTarget
+        ? {
+            confirmOrgName: typedProdOrgName.trim(),
+            ...(isCriticalProd
+              ? { criticalRiskOverrideReason: criticalOverrideReason.trim() }
+              : {}),
+          }
+        : {};
       const payload =
         deployMode === 'destructive'
           ? {
@@ -243,6 +320,7 @@ export default function DeploymentsPage() {
               operationType: 'destructive',
               confirmDeploy: true,
               confirmDestructiveText: typedDestructiveConfirm.trim(),
+              ...prodGuardrailFields,
               placement: destructivePlacement,
               purgeOnDelete,
               testLevel,
@@ -257,6 +335,7 @@ export default function DeploymentsPage() {
               operationType: 'deployment',
               checkOnly: false,
               confirmDeploy: true,
+              ...prodGuardrailFields,
               testLevel,
               runTests,
               rollbackOnError,
@@ -512,7 +591,10 @@ export default function DeploymentsPage() {
                   id="dep-exec-testlevel"
                   label="Test Level"
                   value={testLevel}
-                  onChange={setTestLevel}
+                  onChange={(val) => {
+                    setTestLevelTouched(true);
+                    setTestLevel(val);
+                  }}
                   options={[
                     { value: 'NoTestRun', label: 'NoTestRun' },
                     { value: 'RunLocalTests', label: 'RunLocalTests' },
@@ -543,11 +625,7 @@ export default function DeploymentsPage() {
               <div className="md:col-span-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setConfirmChecked(false);
-                    setTypedDestructiveConfirm('');
-                    setConfirmOpen(true);
-                  }}
+                  onClick={handleOpenConfirmModal}
                   disabled={!canDeploy || isSubmitting}
                   className={
                     deployMode === 'destructive'
@@ -595,7 +673,7 @@ export default function DeploymentsPage() {
               <div className="mt-3 flex items-center gap-2 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
                 <span>
-                  Target organization <strong>{targetOrg.name}</strong> is a Production environment. Ensure check-only validation passed before deploying.
+                  Target organization <strong>{targetOrg.name}</strong> is a Production environment. Guardrails active: defaults to <strong>RunLocalTests</strong>, requires typing org name to confirm, and blocks <strong>Critical</strong> risk unless overridden.
                 </span>
               </div>
             )}
@@ -712,7 +790,14 @@ export default function DeploymentsPage() {
             <button
               type="button"
               onClick={handleConfirmAndDeploy}
-              disabled={!confirmChecked || !destructiveConfirmValid || isSubmitting}
+              disabled={
+                !confirmChecked ||
+                !destructiveConfirmValid ||
+                !prodOrgConfirmValid ||
+                !criticalOverrideValid ||
+                prodRiskLoading ||
+                isSubmitting
+              }
               className={
                 deployMode === 'destructive'
                   ? 'stitch-btn-destructive'
@@ -754,6 +839,65 @@ export default function DeploymentsPage() {
               {targetOrg?.name} and want Deploy Studio to submit the Metadata API deploy job.
             </span>
           </label>
+
+          {isProdTarget && (
+            <div className="space-y-2.5 rounded border border-amber-300 bg-amber-50/70 p-3">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-amber-950">
+                <span>Production Guardrails ({targetOrg?.name})</span>
+                {prodRiskLoading ? (
+                  <span className="text-[11px] font-normal text-amber-800">
+                    Evaluating risk...
+                  </span>
+                ) : prodRiskAssessment ? (
+                  <span className="rounded bg-white px-2 py-0.5 font-mono text-[11px] text-slate-800">
+                    Risk: {prodRiskAssessment.riskScore}/100 ({prodRiskAssessment.riskLevel})
+                  </span>
+                ) : null}
+              </div>
+
+              {isCriticalProd && (
+                <div className="space-y-1.5 rounded border border-red-300 bg-red-50 p-2.5 text-red-900">
+                  <div className="text-xs font-semibold">
+                    Critical Risk Detected — Blocked by Default
+                  </div>
+                  <p className="text-[11px]">
+                    This Production deployment carries a Critical risk level. Record an explicit override reason (at least 5 characters) to proceed.
+                  </p>
+                  <label
+                    htmlFor="dep-prod-override-reason"
+                    className="block text-[11px] font-semibold"
+                  >
+                    Critical Risk Override Reason
+                  </label>
+                  <textarea
+                    id="dep-prod-override-reason"
+                    rows={2}
+                    value={criticalOverrideReason}
+                    onChange={(e) => setCriticalOverrideReason(e.target.value)}
+                    placeholder="Approved emergency fix per change ticket CHG-1042"
+                    className="w-full rounded border border-red-300 bg-white p-2 text-xs text-slate-900 focus:border-[#BA1A1A] focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="dep-confirm-prod-org"
+                  className="mb-1 block text-xs font-semibold text-amber-950"
+                >
+                  Type <code className="rounded bg-white px-1 font-mono">{targetOrg?.name}</code> to confirm Production deployment:
+                </label>
+                <input
+                  id="dep-confirm-prod-org"
+                  type="text"
+                  value={typedProdOrgName}
+                  onChange={(e) => setTypedProdOrgName(e.target.value)}
+                  placeholder={targetOrg?.name}
+                  className="h-9 w-full rounded border border-amber-300 bg-white px-3 text-xs text-slate-900 focus:border-[#004AC6] focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
 
           {deployMode === 'destructive' && (
             <div>

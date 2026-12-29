@@ -362,6 +362,18 @@ function initializeSchema(db) {
   if (!jobColNames.has('rollback_of_job_id')) {
     db.exec('ALTER TABLE deployment_jobs ADD COLUMN rollback_of_job_id TEXT');
   }
+  if (!jobColNames.has('risk_assessment_id')) {
+    db.exec('ALTER TABLE deployment_jobs ADD COLUMN risk_assessment_id TEXT');
+  }
+  if (!jobColNames.has('risk_level')) {
+    db.exec('ALTER TABLE deployment_jobs ADD COLUMN risk_level TEXT');
+  }
+  if (!jobColNames.has('risk_override_reason')) {
+    db.exec('ALTER TABLE deployment_jobs ADD COLUMN risk_override_reason TEXT');
+  }
+  if (!jobColNames.has('confirmed_org_name')) {
+    db.exec('ALTER TABLE deployment_jobs ADD COLUMN confirmed_org_name TEXT');
+  }
 }
 
 export function getDatabase() {

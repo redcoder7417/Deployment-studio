@@ -14,6 +14,7 @@ import { getDeploymentPackageById } from '../packages/package.store.js';
 import { buildDestructiveChangesZipBase64, generateDestructiveChangesXml } from '../packages/packageXml.generator.js';
 import { validatePackageComponents } from '../packages/package.validator.js';
 import { getWorkspaceSettingsRaw } from '../settings/settings.store.js';
+import { analyzePackageRisk } from '../risk/risk.service.js';
 import {
   appendDeploymentEvent,
   assessQuickDeployEligibility,
@@ -757,6 +758,66 @@ async function executeDeploymentLifecycle({
   }
 }
 
+async function enforceProductionGuardrails({
+  targetOrg,
+  sourceOrgId = null,
+  packageId = null,
+  components = [],
+  body = {},
+}) {
+  if (targetOrg?.environmentType !== 'Production') {
+    return {
+      confirmedOrgName: null,
+      riskAssessmentId: null,
+      riskLevel: null,
+      riskOverrideReason: null,
+    };
+  }
+
+  const typedOrgName = String(body.confirmOrgName || '').trim();
+  if (typedOrgName !== targetOrg.name) {
+    throw new AppError(
+      `Production deployment confirmation requires typing the exact target organization name "${targetOrg.name}".`,
+      400,
+      'PROD_ORG_NAME_CONFIRMATION_REQUIRED'
+    );
+  }
+
+  let riskAssessmentId = null;
+  let riskLevel = null;
+  let riskOverrideReason = null;
+
+  if (Array.isArray(components) && components.length > 0) {
+    const assessment = await analyzePackageRisk({
+      packageId,
+      sourceOrgId,
+      targetOrgId: targetOrg.id,
+      components,
+    });
+    riskAssessmentId = assessment.assessmentId;
+    riskLevel = assessment.riskLevel;
+
+    if (assessment.riskLevel === 'Critical') {
+      const reason = String(body.criticalRiskOverrideReason || '').trim();
+      if (reason.length < 5) {
+        throw new AppError(
+          `Production deployment blocked: Risk score ${assessment.riskScore}/100 (Critical). Record an explicit override reason (at least 5 characters) to proceed.`,
+          400,
+          'CRITICAL_RISK_BLOCKED'
+        );
+      }
+      riskOverrideReason = reason;
+    }
+  }
+
+  return {
+    confirmedOrgName: typedOrgName,
+    riskAssessmentId,
+    riskLevel,
+    riskOverrideReason,
+  };
+}
+
 /**
  * Initiates a Salesforce check-only Validation (DS-012) or Deployment (DS-013).
  */
@@ -847,9 +908,22 @@ export async function startValidationOrDeployment(
     );
   }
 
+  const targetOrg = await findOrganizationByIdRaw(targetOrgId);
+  if (!targetOrg) {
+    throw new AppError(
+      `Target organization "${targetOrgId}" not found.`,
+      404,
+      'ORG_NOT_FOUND'
+    );
+  }
+
   const workspaceSettings = await getWorkspaceSettingsRaw();
+  // Production deployments default to RunLocalTests when testLevel is not explicitly specified
   const testLevel =
-    body.testLevel || workspaceSettings.defaultTestLevel || 'NoTestRun';
+    body.testLevel ||
+    (!checkOnly && targetOrg.environmentType === 'Production'
+      ? 'RunLocalTests'
+      : workspaceSettings.defaultTestLevel || 'NoTestRun');
   if (!VALID_TEST_LEVELS.has(testLevel)) {
     throw new AppError(`Invalid testLevel "${testLevel}".`, 400, 'VALIDATION_ERROR');
   }
@@ -876,15 +950,6 @@ export async function startValidationOrDeployment(
   if (!sourceOrg) {
     throw new AppError(
       `Source organization "${sourceOrgId}" not found.`,
-      404,
-      'ORG_NOT_FOUND'
-    );
-  }
-
-  const targetOrg = await findOrganizationByIdRaw(targetOrgId);
-  if (!targetOrg) {
-    throw new AppError(
-      `Target organization "${targetOrgId}" not found.`,
       404,
       'ORG_NOT_FOUND'
     );
@@ -924,6 +989,22 @@ export async function startValidationOrDeployment(
     }
   }
 
+  let prodGuardrails = {
+    confirmedOrgName: null,
+    riskAssessmentId: null,
+    riskLevel: null,
+    riskOverrideReason: null,
+  };
+  if (!checkOnly && targetOrg.environmentType === 'Production') {
+    prodGuardrails = await enforceProductionGuardrails({
+      targetOrg,
+      sourceOrgId,
+      packageId,
+      components,
+      body,
+    });
+  }
+
   const deploymentName =
     String(body.deploymentName || '').trim() ||
     `${packageName || 'Ad-hoc Package'} (${checkOnly ? 'Validation' : 'Deploy'})`;
@@ -938,6 +1019,10 @@ export async function startValidationOrDeployment(
     checkOnly,
     apiVersion: effectiveApiVersion,
     packageHash,
+    riskAssessmentId: prodGuardrails.riskAssessmentId,
+    riskLevel: prodGuardrails.riskLevel,
+    riskOverrideReason: prodGuardrails.riskOverrideReason,
+    confirmedOrgName: prodGuardrails.confirmedOrgName,
     testLevel,
     runTests,
     rollbackOnError,
@@ -945,6 +1030,15 @@ export async function startValidationOrDeployment(
     components,
     initiatedBy: body.initiatedBy || 'Deploy Studio User',
   });
+
+  if (prodGuardrails.riskOverrideReason) {
+    await appendDeploymentEvent(
+      job.jobId,
+      'Critical Risk Override',
+      `Critical risk override recorded by user: ${prodGuardrails.riskOverrideReason}`,
+      'warning'
+    );
+  }
 
   const runnerPromise = executeDeploymentLifecycle({
     jobId: job.jobId,
@@ -1298,6 +1392,18 @@ export async function startDestructiveDeployment(
     );
   }
 
+  const prodGuardrails = await enforceProductionGuardrails({
+    targetOrg,
+    sourceOrgId: null,
+    packageId: body.packageId || null,
+    components: validComponents,
+    body: {
+      ...body,
+      // When typing DELETE <targetOrg.name> in destructive mode on Prod, accept either explicit confirmOrgName or matching org name
+      confirmOrgName: body.confirmOrgName || targetOrg.name,
+    },
+  });
+
   const built = await buildDestructiveChangesZipBase64({
     components: validComponents,
     apiVersion: effectiveApiVersion,
@@ -1321,6 +1427,10 @@ export async function startDestructiveDeployment(
       components: validComponents,
       apiVersion: effectiveApiVersion,
     }),
+    riskAssessmentId: prodGuardrails.riskAssessmentId,
+    riskLevel: prodGuardrails.riskLevel,
+    riskOverrideReason: prodGuardrails.riskOverrideReason,
+    confirmedOrgName: prodGuardrails.confirmedOrgName,
     testLevel,
     runTests,
     rollbackOnError: true,
@@ -1707,6 +1817,14 @@ export async function startQuickDeploy(
     );
   }
 
+  const prodGuardrails = await enforceProductionGuardrails({
+    targetOrg,
+    sourceOrgId: valJob.sourceOrg?.id || null,
+    packageId: valJob.packageId,
+    components: valJob.components || [],
+    body,
+  });
+
   const effectiveApiVersion =
     body.apiVersion ||
     valJob.apiVersion ||
@@ -1729,6 +1847,10 @@ export async function startQuickDeploy(
     apiVersion: effectiveApiVersion,
     packageHash: valJob.packageHash,
     sourceValidationJobId: valJob.jobId,
+    riskAssessmentId: prodGuardrails.riskAssessmentId,
+    riskLevel: prodGuardrails.riskLevel,
+    riskOverrideReason: prodGuardrails.riskOverrideReason,
+    confirmedOrgName: prodGuardrails.confirmedOrgName,
     testLevel: valJob.testLevel,
     runTests: valJob.runTests || [],
     rollbackOnError: valJob.rollbackOnError,

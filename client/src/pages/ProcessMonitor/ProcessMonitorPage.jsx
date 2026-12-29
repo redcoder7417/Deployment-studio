@@ -29,6 +29,9 @@ export default function ProcessMonitorPage() {
   const [backupInfo, setBackupInfo] = useState(null);
   const [rollbackResult, setRollbackResult] = useState(null);
   const [rollbackLoading, setRollbackLoading] = useState(false);
+  const [qdTargetJob, setQdTargetJob] = useState(null);
+  const [qdOrgConfirm, setQdOrgConfirm] = useState('');
+  const [qdOverrideReason, setQdOverrideReason] = useState('');
 
   const fetchJobs = useCallback(async () => {
     try {
@@ -103,16 +106,28 @@ export default function ProcessMonitorPage() {
     }
   };
 
-  const handleQuickDeployJob = async (jobId) => {
+  const submitQuickDeployJob = async (jobId, extraPayload = {}) => {
     try {
       const res = await deploymentService.quickDeploy(jobId, {
         confirmDeploy: true,
+        ...extraPayload,
       });
       setSelectedJob(res.data);
+      setQdTargetJob(null);
       fetchJobs();
     } catch (err) {
       setErrorMessage(err.message || 'Quick deploy failed to start.');
     }
+  };
+
+  const handleQuickDeployJob = async (row) => {
+    if (row?.targetOrg?.environmentType === 'Production') {
+      setQdOrgConfirm('');
+      setQdOverrideReason('');
+      setQdTargetJob(row);
+      return;
+    }
+    await submitQuickDeployJob(row.jobId);
   };
 
   const handleOpenRollback = async (row) => {
@@ -214,7 +229,7 @@ export default function ProcessMonitorPage() {
           {row.quickDeployEligible && (
             <button
               type="button"
-              onClick={() => handleQuickDeployJob(row.jobId)}
+              onClick={() => handleQuickDeployJob(row)}
               className="inline-flex items-center gap-1 rounded border border-[#2563EB]/30 bg-[#DBE1FF]/50 px-2 py-1 text-xs font-semibold text-[#004AC6] hover:bg-[#DBE1FF]"
             >
               <Rocket className="h-3 w-3" />
@@ -484,6 +499,72 @@ export default function ProcessMonitorPage() {
             )}
           </div>
         )}
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(qdTargetJob)}
+        onClose={() => setQdTargetJob(null)}
+        title={`Confirm Production Quick Deploy — ${qdTargetJob?.deploymentName || ''}`}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setQdTargetJob(null)}
+              className="stitch-btn-secondary text-xs"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={qdOrgConfirm.trim() !== (qdTargetJob?.targetOrg?.name || '')}
+              onClick={() =>
+                submitQuickDeployJob(qdTargetJob.jobId, {
+                  confirmOrgName: qdOrgConfirm.trim(),
+                  ...(qdOverrideReason.trim()
+                    ? { criticalRiskOverrideReason: qdOverrideReason.trim() }
+                    : {}),
+                })
+              }
+              className="stitch-btn-primary text-xs"
+            >
+              Confirm Quick Deploy
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs text-slate-700">
+          <p>
+            Confirm Quick Deploy into Production org{' '}
+            <strong className="text-slate-900">{qdTargetJob?.targetOrg?.name}</strong>.
+          </p>
+          <div>
+            <label htmlFor="pm-qd-org" className="mb-1 block font-semibold text-slate-900">
+              Type <code className="rounded bg-slate-100 px-1 font-mono">{qdTargetJob?.targetOrg?.name}</code> to confirm:
+            </label>
+            <input
+              id="pm-qd-org"
+              type="text"
+              value={qdOrgConfirm}
+              onChange={(e) => setQdOrgConfirm(e.target.value)}
+              placeholder={qdTargetJob?.targetOrg?.name}
+              className="h-9 w-full rounded border border-amber-300 bg-white px-3 text-xs text-slate-900"
+            />
+          </div>
+          <div>
+            <label htmlFor="pm-qd-override" className="mb-1 block font-medium text-slate-700">
+              Critical Risk Override Reason (if applicable)
+            </label>
+            <input
+              id="pm-qd-override"
+              type="text"
+              value={qdOverrideReason}
+              onChange={(e) => setQdOverrideReason(e.target.value)}
+              placeholder="Optional unless risk score is Critical"
+              className="h-9 w-full rounded border border-[#E2E8F0] bg-white px-3 text-xs text-slate-900"
+            />
+          </div>
+        </div>
       </Modal>
     </div>
   );
