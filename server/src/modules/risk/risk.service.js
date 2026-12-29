@@ -6,7 +6,10 @@ import {
   listDependencyAnalyses,
 } from '../dependencies/dependency.store.js';
 import { buildDependencyGraph } from '../dependencies/dependencyGraph.service.js';
-import { getMetadataTypeConfig } from '../metadata/metadata.types.js';
+import {
+  buildProfilePermissionWarnings,
+  getMetadataTypeConfig,
+} from '../metadata/metadata.types.js';
 import {
   getRiskAssessmentById,
   listRiskAssessments,
@@ -14,7 +17,7 @@ import {
 } from './risk.store.js';
 
 const HIGH_IMPACT_TYPES = new Map([
-  ['Profile', { weight: 22, reason: 'Profiles control object, field, and system permissions org-wide and carry high overwrite risk.' }],
+  ['Profile', { weight: 22, reason: 'Profiles control object, field, and system permissions org-wide and carry high overwrite risk. Note: Retrieved Profile XML depends on the other package contents in the same retrieve manifest.' }],
   ['PermissionSet', { weight: 14, reason: 'Permission Sets grant user access to sensitive objects, Apex, and flows.' }],
   ['PermissionSetGroup', { weight: 14, reason: 'Permission Set Groups bundle multiple access grants and muting rules.' }],
   ['SharingRules', { weight: 20, reason: 'Sharing Rules recalculate record visibility across the target organization.' }],
@@ -106,6 +109,11 @@ export async function analyzePackageRisk(body = {}) {
     if (isProdTarget) {
       recommendations.add('Use RunLocalTests or RunSpecifiedTests when validating Apex for Production.');
     }
+  }
+
+  const profilePermissionWarnings = buildProfilePermissionWarnings(components);
+  for (const warn of profilePermissionWarnings) {
+    recommendations.add(warn);
   }
 
   // 3. Per-component metadata impact & catalog support checks

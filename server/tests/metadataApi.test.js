@@ -424,3 +424,67 @@ test('Marks childXmlNames (CustomField, ValidationRule, WorkflowRule) supported 
     assert.equal(fieldBody.data.components[0].fullName, 'Account.Customer_Tier__c');
   });
 });
+
+test('Phase 4.6: Profile and PermissionSet endpoints surface manifest-dependence warnings across Metadata Explorer and Package Builder', async (t) => {
+  await withMockedTestEnv(async ({ baseUrl }) => {
+    const org = await createOrganizationRecord({
+      name: 'Security Org',
+      alias: 'sec-org',
+      environmentType: 'Sandbox',
+      username: 'sec@acme.com',
+      organizationId: '00D000000000777',
+      instanceUrl: 'https://acme.my.salesforce.com',
+      connectionMethod: 'Access Token',
+      encryptedAccessToken: encryptSecret('valid-tok'),
+    });
+
+    t.mock.method(axios, 'post', async (_url, body) => {
+      if (body.includes('<met:describeMetadata>')) {
+        return {
+          data: `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><describeMetadataResponse><result>
+            <metadataObjects><xmlName>Profile</xmlName><directoryName>profiles</directoryName></metadataObjects>
+            <metadataObjects><xmlName>PermissionSet</xmlName><directoryName>permissionsets</directoryName></metadataObjects>
+          </result></describeMetadataResponse></soapenv:Body></soapenv:Envelope>`,
+        };
+      }
+      if (body.includes('<met:listMetadata>')) {
+        return {
+          data: `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><listMetadataResponse>
+            <result><id>00e1</id><fullName>Admin</fullName><type>Profile</type></result>
+          </listMetadataResponse></soapenv:Body></soapenv:Envelope>`,
+        };
+      }
+      throw new Error('Unexpected POST');
+    });
+
+    const profileListRes = await apiFetch(
+      `${baseUrl}/organizations/${org.id}/metadata/components?type=Profile&refresh=true`
+    );
+    assert.equal(profileListRes.status, 200);
+    const profileListBody = await profileListRes.json();
+    assert.ok(
+      profileListBody.data.warnings.some((w) =>
+        w.includes('other package contents in the same retrieve manifest')
+      )
+    );
+
+    const manifestRes = await apiFetch(`${baseUrl}/packages/manifest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        apiVersion: '64.0',
+        components: [
+          { metadataType: 'Profile', fullName: 'Admin' },
+          { metadataType: 'ApexClass', fullName: 'BillingService' },
+        ],
+      }),
+    });
+    assert.equal(manifestRes.status, 200);
+    const manifestBody = await manifestRes.json();
+    assert.ok(
+      manifestBody.data.warnings.some((w) =>
+        w.includes('included in the same package/retrieve manifest')
+      )
+    );
+  });
+});

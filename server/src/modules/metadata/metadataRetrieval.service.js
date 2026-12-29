@@ -5,6 +5,7 @@ import { withOrgAuthRetry } from '../../services/salesforceAuthService.js';
 import { AppError } from '../../utils/AppError.js';
 import { saveComponentXmlEntries } from './metadataStore.js';
 import { buildStableComponentId } from './metadata.normalizer.js';
+import { buildProfilePermissionWarnings } from './metadata.types.js';
 
 const MAX_RETAINED_JOBS = 100;
 const retrievalJobs = new Map();
@@ -217,9 +218,12 @@ export function startMetadataRetrievalJob({
         retrievedWithXml
       );
 
-      const warnings = (extracted.messages || []).map((m) =>
-        m.fileName ? `${m.fileName}: ${m.problem}` : m.problem
-      );
+      const warnings = [
+        ...(extracted.messages || []).map((m) =>
+          m.fileName ? `${m.fileName}: ${m.problem}` : m.problem
+        ),
+        ...buildProfilePermissionWarnings(metadataType),
+      ];
 
       const missingNames = components
         .filter((c) => !c.hasXml)

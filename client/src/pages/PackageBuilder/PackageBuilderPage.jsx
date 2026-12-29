@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   Copy,
   Download,
@@ -969,7 +970,21 @@ export default function PackageBuilderPage() {
           description="Add components by metadata type, import differences from a saved org comparison, import an existing package.xml, or load a saved package."
         />
       ) : (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <>
+          {Array.isArray(manifestData?.warnings) && manifestData.warnings.length > 0 && (
+            <div
+              role="status"
+              className="mb-4 flex items-start gap-2 rounded border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+              <div className="space-y-1">
+                {manifestData.warnings.map((w, idx) => (
+                  <p key={idx}>{w}</p>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           {/* Package Contents */}
           <section className="stitch-glass-card flex flex-col overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C3C6D7]/50 bg-[#F3F3FE]/80 px-4 py-3">
@@ -1072,7 +1087,8 @@ export default function PackageBuilderPage() {
               <XmlPreviewCode xml={manifestData.packageXml} />
             ) : null}
           </section>
-        </div>
+          </div>
+        </>
       )}
 
       {/* DS-008 Modals */}

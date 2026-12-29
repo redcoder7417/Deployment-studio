@@ -329,6 +329,29 @@ export default function MetadataExplorerPage() {
     setDateTo('');
   };
 
+  const mergedWarnings = useMemo(() => {
+    const list = Array.isArray(inventory?.warnings)
+      ? [...inventory.warnings]
+      : [];
+    if (
+      selectedType === 'Profile' &&
+      !list.some((w) => String(w).toLowerCase().includes('profile'))
+    ) {
+      list.push(
+        'Profile warning: Salesforce Metadata API returns retrieved Profile XML depending on the other package contents in the same retrieve manifest. Retrieving a Profile alone without accompanying Objects, Fields, Apex, or Tabs omits those component permissions from the retrieved XML.'
+      );
+    } else if (
+      (selectedType === 'PermissionSet' ||
+        selectedType === 'PermissionSetGroup') &&
+      !list.some((w) => String(w).toLowerCase().includes('permission'))
+    ) {
+      list.push(
+        'Permission Set warning: PermissionSet and PermissionSetGroup metadata reference target objects, custom fields, Apex classes, Flows, and custom permissions—verify referenced components exist in the target org or are included in the same package.'
+      );
+    }
+    return list;
+  }, [inventory?.warnings, selectedType]);
+
   const filteredComponents = useMemo(() => {
     const items = inventory?.components || [];
     const q = searchQuery.trim().toLowerCase();
@@ -1043,24 +1066,23 @@ export default function MetadataExplorerPage() {
 
           <MetadataRetrievalStatus job={retrievalJob} />
 
-          {Array.isArray(inventory?.warnings) &&
-            inventory.warnings.length > 0 && (
-              <div
-                role="status"
-                className="mb-4 flex items-start gap-2 rounded border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
-              >
-                <AlertTriangle
-                  className="mt-0.5 h-4 w-4 shrink-0 text-amber-600"
-                  aria-hidden="true"
-                />
-                <div>
-                  <span className="font-semibold">
-                    Supplementary Metadata Notice:
-                  </span>{' '}
-                  {inventory.warnings.join(' ')}
-                </div>
+          {mergedWarnings.length > 0 && (
+            <div
+              role="status"
+              className="mb-4 flex items-start gap-2 rounded border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+            >
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0 text-amber-600"
+                aria-hidden="true"
+              />
+              <div>
+                <span className="font-semibold">
+                  Supplementary Metadata Notice:
+                </span>{' '}
+                {mergedWarnings.join(' ')}
               </div>
-            )}
+            </div>
+          )}
 
           {errorMessage && (
             <div

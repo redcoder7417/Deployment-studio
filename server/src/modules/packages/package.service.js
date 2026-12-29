@@ -5,7 +5,10 @@ import {
 } from '../../services/organizationStore.js';
 import { AppError } from '../../utils/AppError.js';
 import { getComparisonById } from '../comparison/comparison.store.js';
-import { SUPPORTED_METADATA_TYPES } from '../metadata/metadata.types.js';
+import {
+  SUPPORTED_METADATA_TYPES,
+  buildProfilePermissionWarnings,
+} from '../metadata/metadata.types.js';
 import {
   createDeploymentPackage,
   deleteDeploymentPackage,
@@ -45,6 +48,8 @@ export function buildPackageManifest(body) {
     apiVersion,
   });
 
+  const warnings = buildProfilePermissionWarnings(components);
+
   return {
     apiVersion,
     totalComponents: components.length,
@@ -52,6 +57,7 @@ export function buildPackageManifest(body) {
     typesSummary,
     components,
     packageXml,
+    warnings,
     generatedAt: new Date().toISOString(),
   };
 }
@@ -104,6 +110,8 @@ export async function buildPackageFromComparison(body) {
     components,
     apiVersion,
   });
+
+  warnings.push(...buildProfilePermissionWarnings(components));
 
   return {
     comparisonId: comparison.comparisonId,
@@ -454,6 +462,7 @@ export async function validatePackageStructure(body) {
   if (duplicatesRemoved > 0) {
     warnings.push(`${duplicatesRemoved} duplicate component(s) removed during validation.`);
   }
+  warnings.push(...buildProfilePermissionWarnings(validComponents));
 
   const { packageXml, typesSummary } = generatePackageXml({
     components: validComponents,

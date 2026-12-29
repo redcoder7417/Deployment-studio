@@ -237,3 +237,46 @@ export function resolveDynamicMetadataTypeConfig(typeName, sfInfo = null) {
     isCore: false,
   };
 }
+
+/**
+ * Generates transparent Salesforce Metadata API warnings when Profiles or
+ * Permission Sets are inspected, retrieved, or packaged.
+ */
+export function buildProfilePermissionWarnings(input) {
+  const types = new Set();
+  if (typeof input === 'string' && input.trim()) {
+    types.add(input.trim());
+  } else if (Array.isArray(input)) {
+    for (const item of input) {
+      const t =
+        typeof item === 'string'
+          ? item.trim()
+          : String(item?.metadataType || item?.type || '').trim();
+      if (t) types.add(t);
+    }
+  }
+
+  const warnings = [];
+  if (types.has('Profile')) {
+    const hasNonPermissionMembers = Array.from(types).some(
+      (t) =>
+        t !== 'Profile' &&
+        t !== 'PermissionSet' &&
+        t !== 'PermissionSetGroup' &&
+        t !== 'MutingPermissionSet'
+    );
+    warnings.push(
+      hasNonPermissionMembers
+        ? 'Profile warning: Salesforce Metadata API returns retrieved Profile XML containing only permissions for the objects, fields, Apex classes, tabs, and other components included in the same package/retrieve manifest. Permissions for components outside this manifest are omitted.'
+        : 'Profile warning: Salesforce Metadata API returns retrieved Profile XML depending on the other package contents in the same retrieve manifest. Retrieving a Profile alone without accompanying Objects, Fields, Apex, or Tabs omits those component permissions from the retrieved XML.'
+    );
+  }
+
+  if (types.has('PermissionSet') || types.has('PermissionSetGroup')) {
+    warnings.push(
+      'Permission Set warning: PermissionSet and PermissionSetGroup metadata reference target objects, custom fields, Apex classes, Flows, and custom permissions—verify referenced components exist in the target org or are included in the same package.'
+    );
+  }
+
+  return warnings;
+}

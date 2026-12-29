@@ -521,4 +521,70 @@ describe('MetadataExplorerPage', () => {
       expect(screen.getByText('Account.Tier__c')).toBeInTheDocument();
     });
   });
+
+  it('displays Profile warning explaining retrieved Profile XML depends on other package contents', async () => {
+    const user = userEvent.setup();
+    metadataService.getMetadataTypes.mockResolvedValue({
+      success: true,
+      data: [
+        ...MOCK_TYPES,
+        { name: 'Profile', label: 'Profiles', supported: true },
+      ],
+    });
+    metadataService.getMetadataComponents.mockImplementation(async (_orgId, type) => {
+      if (type === 'Profile') {
+        return {
+          success: true,
+          data: {
+            organizationId: 'org-1',
+            metadataType: 'Profile',
+            source: 'Metadata API',
+            count: 1,
+            cached: false,
+            retrievedAt: '2026-12-29T10:00:00.000Z',
+            warnings: [
+              'Profile warning: Salesforce Metadata API returns retrieved Profile XML depending on the other package contents in the same retrieve manifest.',
+            ],
+            components: [
+              {
+                id: 'org-1::Profile::Admin',
+                name: 'Admin',
+                fullName: 'Admin',
+                type: 'Profile',
+                metadataType: 'Profile',
+                source: 'Metadata API',
+                status: 'Available',
+                hasXml: false,
+              },
+            ],
+          },
+        };
+      }
+      return {
+        success: true,
+        data: {
+          organizationId: 'org-1',
+          metadataType: 'ApexClass',
+          source: 'Metadata API + Tooling API',
+          count: 2,
+          cached: false,
+          retrievedAt: '2026-12-16T09:00:00.000Z',
+          warnings: [],
+          components: MOCK_APEX_COMPONENTS,
+        },
+      };
+    });
+
+    renderExplorer();
+
+    await waitFor(() => {
+      expect(screen.getByText('AccountController')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('tab', { name: /Profiles/i }));
+
+    expect(
+      await screen.findByText(/other package contents in the same retrieve manifest/i)
+    ).toBeInTheDocument();
+  });
 });

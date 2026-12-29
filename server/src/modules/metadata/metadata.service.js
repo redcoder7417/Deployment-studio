@@ -18,6 +18,7 @@ import {
   METADATA_CATALOG_VERSION,
   METADATA_CATEGORIES,
   SUPPORTED_METADATA_TYPES,
+  buildProfilePermissionWarnings,
   resolveDynamicMetadataTypeConfig,
   resolveFolderTypeName,
 } from './metadata.types.js';
@@ -409,7 +410,7 @@ export async function listMetadataComponents(
         );
       }
 
-      const warnings = [];
+      const warnings = [...buildProfilePermissionWarnings(typeConfig.name)];
       const priorCached =
         effectiveMode === 'incremental'
           ? await getCachedInventory(orgId, typeConfig.name, {

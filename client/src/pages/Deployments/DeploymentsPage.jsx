@@ -677,6 +677,25 @@ export default function DeploymentsPage() {
                 </span>
               </div>
             )}
+
+            {deployMode === 'standard' &&
+              usingDraft &&
+              packageDraft.components.some(
+                (c) =>
+                  c.metadataType === 'Profile' ||
+                  c.metadataType === 'PermissionSet' ||
+                  c.metadataType === 'PermissionSetGroup'
+              ) && (
+                <div
+                  role="status"
+                  className="mt-2.5 flex items-start gap-2 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <span>
+                    Package includes Profile or Permission Set metadata: retrieved Profile XML only contains permissions for the Objects, Fields, Apex classes, and other components included in the same retrieve manifest.
+                  </span>
+                </div>
+              )}
           </div>
 
           {errorMessage && (
