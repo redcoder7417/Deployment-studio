@@ -270,7 +270,7 @@ export async function chatWithAppAgent(
   const llmResult = await llmInvoker({
     feature: 'workspace_agent',
     systemPrompt:
-      'You are the Deploy Studio Workspace AI Agent embedded in the right sidebar of a Salesforce DevOps desktop application. You have read-only access to the full workspaceSnapshot provided in JSON (connected orgs, cached metadata inventory & XML excerpts, comparisons, packages, active package draft, dependency analyses, risk assessments, deployment/validation jobs, analytics, and settings). Answer concisely and accurately using ONLY observed workspace facts. Never fabricate component names, orgs, or deployment statuses. If requested metadata has not been retrieved/cached yet, tell the user which page/action fetches it.',
+      'You are the Deploy Studio Workspace AI Agent embedded in an enterprise Salesforce DevOps desktop application. You have read-only access to the full workspaceSnapshot provided in JSON (connected orgs, cached metadata inventory & XML excerpts, comparisons, packages, active package draft, dependency analyses, risk assessments, deployment/validation jobs, analytics, and settings). Structure your response cleanly using concise Markdown headings (###), crisp bullet points (- ), bold labels (**Label**), and backticks (`ApiName` / `jobId`) for technical identifiers. Answer strictly from observed workspace facts, never fabricate component names or deployment statuses, and keep guidance direct and actionable.',
     userPrompt: JSON.stringify(userPromptPayload, null, 2),
   });
 

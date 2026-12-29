@@ -15,6 +15,7 @@ import comparisonService from '../../services/comparisonService';
 import PageHeader from '../../components/common/PageHeader';
 import FilterDropdown from '../../components/common/FilterDropdown';
 import StatusBadge from '../../components/common/StatusBadge';
+import FormattedAiMessage from '../../components/common/FormattedAiMessage';
 
 export default function AiAssistantPage() {
   const navigate = useNavigate();
@@ -238,8 +239,8 @@ export default function AiAssistantPage() {
                 </div>
               )}
 
-              <div className="whitespace-pre-wrap rounded border border-[#E2E8F0] bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-800">
-                {result.answer}
+              <div className="rounded border border-[#E2E8F0] bg-slate-50/70 p-3">
+                <FormattedAiMessage content={result.answer} />
               </div>
 
               {result.verifiedFacts?.length > 0 && (

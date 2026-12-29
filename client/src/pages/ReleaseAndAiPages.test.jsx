@@ -312,7 +312,8 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
     const user = userEvent.setup();
     aiService.askAgent.mockResolvedValue({
       data: {
-        answer: 'You have 1 connected org and 0 failed deployments.',
+        answer:
+          '### Validation Summary\n\nWorking with **PROD** and **Dev**. Job `job-123` failed.\n\n- Check `AI_Agent_Conversation_Entry__c`\n- Verify `WhatsApp_Queue`',
         exploredSummary: {
           organizationsCount: 1,
           matchedMetadataCount: 2,
@@ -366,14 +367,17 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
       );
     });
     expect(
-      await screen.findByText('You have 1 connected org and 0 failed deployments.')
+      await screen.findByText('Validation Summary')
     ).toBeInTheDocument();
+    expect(screen.getByText('PROD').tagName).toBe('STRONG');
+    expect(screen.getByText('job-123').tagName).toBe('CODE');
+    expect(screen.queryByText(/\*\*PROD\*\*/)).not.toBeInTheDocument();
 
     // Switch to Dashboard tab and back to Settings — both Settings draft AND right AI Agent chat stay intact
     await user.click(screen.getByRole('link', { name: 'Dashboard' }));
     expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
     expect(
-      screen.getByText('You have 1 connected org and 0 failed deployments.')
+      screen.getByText('Validation Summary')
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole('link', { name: 'Settings' }));

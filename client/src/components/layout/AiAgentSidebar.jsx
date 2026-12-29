@@ -13,6 +13,7 @@ import {
 import { useAppContext } from '../../context/AppContext';
 import aiService from '../../services/aiService';
 import { getRouteMeta } from '../../utils/navigation';
+import FormattedAiMessage from '../common/FormattedAiMessage';
 
 const QUICK_PROMPTS = [
   { label: 'Connected orgs', prompt: 'List all connected Salesforce organizations and their status.' },
@@ -257,8 +258,20 @@ export default function AiAgentSidebar() {
           ) : (
             <div
               key={msg.id}
-              className="rounded border border-[#E2E8F0] bg-white p-3 text-xs text-slate-800"
+              className="rounded border border-[#E2E8F0] bg-white p-3 text-xs text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
             >
+              <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#E2E8F0] pb-1.5">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#172B4D]">
+                  <Bot className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+                  Deploy Studio Agent
+                </span>
+                {msg.llm && (
+                  <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                    {msg.llm.usedExternalLlm ? `${msg.llm.provider} · ${msg.llm.model}` : 'Offline Explorer'}
+                  </span>
+                )}
+              </div>
+
               {msg.llm?.warning && (
                 <div className="mb-2 flex items-start gap-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
                   <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-700" aria-hidden="true" />
@@ -266,22 +279,19 @@ export default function AiAgentSidebar() {
                 </div>
               )}
 
-              <div className="whitespace-pre-wrap leading-relaxed">
-                {msg.content}
-              </div>
+              <FormattedAiMessage content={msg.content} />
 
-              {(msg.exploredSummary || msg.llm) && (
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1 border-t border-[#E2E8F0] pt-2 text-[10px] text-slate-500">
-                  <span>
-                    {msg.exploredSummary
-                      ? `${msg.exploredSummary.organizationsCount} orgs • ${msg.exploredSummary.matchedMetadataCount} metadata matches • ${msg.exploredSummary.jobsCount} jobs`
-                      : ''}
+              {msg.exploredSummary && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[#E2E8F0] pt-2 text-[10px] text-slate-500">
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5">
+                    {msg.exploredSummary.organizationsCount} orgs
                   </span>
-                  {msg.llm && (
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">
-                      {msg.llm.usedExternalLlm ? `${msg.llm.provider} · ${msg.llm.model}` : 'Offline Explorer'}
-                    </span>
-                  )}
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5">
+                    {msg.exploredSummary.matchedMetadataCount} metadata matches
+                  </span>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5">
+                    {msg.exploredSummary.jobsCount} jobs
+                  </span>
                 </div>
               )}
             </div>
