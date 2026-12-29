@@ -35,6 +35,10 @@
     ],
     "extraResources": [
       {
+        "from": "build/icon.ico",
+        "to": "build/icon.ico"
+      },
+      {
         "from": "client/dist",
         "to": "client/dist"
       },

@@ -4,6 +4,12 @@ const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
 
+// Prevent Chromium GPU / Renderer sandbox crashes on newer Windows 11 builds for unsigned builds
+if (process.platform === 'win32') {
+  app.commandLine.appendSwitch('no-sandbox');
+  app.commandLine.appendSwitch('disable-gpu-sandbox');
+}
+
 let mainWindow = null;
 let serverProcess = null;
 let serverPort = 5000;
