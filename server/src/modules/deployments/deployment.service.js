@@ -1676,6 +1676,129 @@ export async function rollbackDeploymentJob(
 }
 
 /**
+ * Restores backed-up components extracted and verified from an archive ZIP
+ * using standard rollback confirmations.
+ */
+export async function executeArchiveRestoreDeployment({
+  origJobId,
+  origTitle,
+  packageId = null,
+  packageName = null,
+  targetOrg,
+  apiVersion,
+  backupZipBase64,
+  restorableComponents,
+  createdComponentsNeedingDestructiveChange = [],
+  body = {},
+  deps = {},
+}) {
+  if (body.confirmDeploy !== true) {
+    throw new AppError(
+      'Explicit confirmation (confirmDeploy: true) is required before restoring from an archive.',
+      400,
+      'DEPLOY_CONFIRMATION_REQUIRED'
+    );
+  }
+
+  const workspaceSettings = await getWorkspaceSettingsRaw();
+  const effectiveApiVersion =
+    apiVersion ||
+    targetOrg.apiVersionOverride ||
+    targetOrg.detectedApiVersion ||
+    workspaceSettings.defaultApiVersion ||
+    env.sfApiVersion;
+
+  const testLevel =
+    body.testLevel ||
+    (targetOrg.environmentType === 'Production'
+      ? 'RunLocalTests'
+      : workspaceSettings.defaultTestLevel || 'NoTestRun');
+  if (!VALID_TEST_LEVELS.has(testLevel)) {
+    throw new AppError(`Invalid testLevel "${testLevel}".`, 400, 'VALIDATION_ERROR');
+  }
+
+  const runTests = Array.isArray(body.runTests)
+    ? body.runTests.map((t) => String(t).trim()).filter(Boolean)
+    : [];
+
+  if (targetOrg.environmentType === 'Production') {
+    const typedOrgName = String(body.confirmOrgName || '').trim();
+    if (typedOrgName !== targetOrg.name) {
+      throw new AppError(
+        `Production restore confirmation requires typing the exact target organization name "${targetOrg.name}".`,
+        400,
+        'PROD_ORG_NAME_CONFIRMATION_REQUIRED'
+      );
+    }
+  }
+
+  const deploymentName =
+    String(body.deploymentName || '').trim() ||
+    `Archive Restore: ${origTitle || origJobId}`;
+
+  const rollbackJob = await createDeploymentJob({
+    packageId,
+    packageName,
+    deploymentName,
+    sourceOrg: targetOrg,
+    targetOrg,
+    operationType: 'rollback',
+    checkOnly: false,
+    apiVersion: effectiveApiVersion,
+    rollbackOfJobId: origJobId,
+    confirmedOrgName:
+      targetOrg.environmentType === 'Production' ? targetOrg.name : null,
+    testLevel,
+    runTests,
+    rollbackOnError: true,
+    ignoreWarnings: Boolean(body.ignoreWarnings),
+    components: restorableComponents,
+    initiatedBy: body.initiatedBy || 'Deploy Studio User',
+  });
+
+  const runnerPromise = executeDeploymentLifecycle({
+    jobId: rollbackJob.jobId,
+    sourceOrgId: targetOrg.id,
+    targetOrgId: targetOrg.id,
+    components: restorableComponents,
+    apiVersion: effectiveApiVersion,
+    zipFileBase64: backupZipBase64,
+    checkOnly: false,
+    testLevel,
+    runTests,
+    rollbackOnError: true,
+    ignoreWarnings: Boolean(body.ignoreWarnings),
+    allowMissingComponents: false,
+    skipBackup: true,
+    authRunner: deps.authRunner || withOrgAuthRetry,
+    startDeployFn: deps.startDeployFn || startDeploy,
+    checkDeployStatusFn: deps.checkDeployStatusFn || checkDeployStatus,
+    cancelDeployFn: deps.cancelDeployFn || cancelDeploy,
+    pollIntervalMs: deps.pollIntervalMs || env.deployPollInitialMs,
+    maxIntervalMs: deps.maxIntervalMs || env.deployPollMaxIntervalMs,
+    maxDurationMs:
+      deps.maxDurationMs || body.maxPollDurationMs || env.deployMaxDurationMs,
+    maxPolls: deps.maxPolls,
+  });
+
+  if (body.waitForCompletion === true) {
+    const finished = await runnerPromise;
+    return {
+      rollbackJob: finished,
+      restoredComponents: restorableComponents,
+      createdComponentsNeedingDestructiveChange,
+    };
+  }
+
+  runnerPromise.catch(() => {});
+  return {
+    rollbackJob,
+    restoredComponents: restorableComponents,
+    createdComponentsNeedingDestructiveChange,
+  };
+}
+
+/**
  * Phase 4.3: Generates destructiveChanges.xml preview and required typed confirmation string.
  */
 export async function previewDestructiveChanges(body = {}) {

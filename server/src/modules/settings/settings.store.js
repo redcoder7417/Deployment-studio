@@ -1,9 +1,74 @@
+import os from 'node:os';
+import path from 'node:path';
 import env from '../../config/env.js';
 import { getDatabase } from '../../config/database.js';
 import { decryptSecret, encryptSecret } from '../../services/cryptoService.js';
 import { AppError } from '../../utils/AppError.js';
 
 const SETTINGS_KEY = 'workspace_config';
+
+function isSubPath(childPath, parentPath) {
+  if (!childPath || !parentPath) return false;
+  const resolvedChild = path.resolve(childPath);
+  const resolvedParent = path.resolve(parentPath);
+  const cmpChild =
+    process.platform === 'win32' ? resolvedChild.toLowerCase() : resolvedChild;
+  const cmpParent =
+    process.platform === 'win32' ? resolvedParent.toLowerCase() : resolvedParent;
+  const rel = path.relative(cmpParent, cmpChild);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function getInstallBoundaries() {
+  const dirs = new Set();
+  if (env.installDir) dirs.add(path.resolve(env.installDir));
+  if (process.resourcesPath) dirs.add(path.resolve(process.resourcesPath));
+  if (process.env.DEPLOY_STUDIO_DESKTOP === '1' && process.execPath) {
+    dirs.add(path.dirname(path.resolve(process.execPath)));
+  }
+  return Array.from(dirs);
+}
+
+export function resolveDefaultArchiveDirectory() {
+  if (env.archiveDir) {
+    const resolved = path.resolve(env.archiveDir);
+    const inInstall = getInstallBoundaries().some((b) => isSubPath(resolved, b));
+    if (!inInstall) return resolved;
+  }
+  // In isolated temp test runs, keep test archives inside the temp test directory
+  if (isSubPath(env.dbFilePath, os.tmpdir())) {
+    return path.join(path.dirname(path.resolve(env.dbFilePath)), 'archives');
+  }
+  return path.join(os.homedir(), 'DeployStudio-Archives');
+}
+
+export function validateArchiveDirectory(rawDir) {
+  const trimmed = String(rawDir || '').trim();
+  if (!trimmed) return '';
+  if (!path.isAbsolute(trimmed)) {
+    throw new AppError(
+      'Archive directory must be an absolute filesystem path.',
+      400,
+      'INVALID_ARCHIVE_DIR'
+    );
+  }
+  const resolved = path.resolve(trimmed);
+  for (const installRoot of getInstallBoundaries()) {
+    if (isSubPath(resolved, installRoot)) {
+      throw new AppError(
+        `Archive directory must be outside the Deploy Studio installation folder (${installRoot}).`,
+        400,
+        'INVALID_ARCHIVE_DIR'
+      );
+    }
+  }
+  return resolved;
+}
+
+export function resolveEffectiveArchiveDirectory(configuredDir = '') {
+  const validated = validateArchiveDirectory(configuredDir);
+  return validated || resolveDefaultArchiveDirectory();
+}
 
 export function normalizeAiBaseUrl(rawUrl) {
   return String(rawUrl || '').trim().replace(/\/+$/, '');
@@ -55,11 +120,13 @@ const DEFAULT_SETTINGS = {
   aiModel: 'gpt-4o-mini',
   aiBaseUrl: '',
   redactSensitiveMetadata: true,
+  archiveDirectory: '',
   hasAiApiKey: false,
   updatedAt: null,
 };
 
 function sanitizeSettings(raw) {
+  const configuredDir = raw.archiveDirectory || '';
   return {
     defaultApiVersion: raw.defaultApiVersion || DEFAULT_SETTINGS.defaultApiVersion,
     defaultTestLevel: raw.defaultTestLevel || DEFAULT_SETTINGS.defaultTestLevel,
@@ -76,6 +143,8 @@ function sanitizeSettings(raw) {
       raw.redactSensitiveMetadata !== undefined
         ? Boolean(raw.redactSensitiveMetadata)
         : true,
+    archiveDirectory: configuredDir,
+    effectiveArchiveDirectory: resolveEffectiveArchiveDirectory(configuredDir),
     hasAiApiKey: Boolean(raw.encryptedAiApiKey),
     updatedAt: raw.updatedAt || null,
   };
@@ -149,6 +218,12 @@ export async function updateWorkspaceSettings(patch = {}) {
     );
   }
 
+  const rawArchiveDir =
+    patch.archiveDirectory !== undefined
+      ? patch.archiveDirectory
+      : existing.archiveDirectory;
+  const nextArchiveDir = validateArchiveDirectory(rawArchiveDir);
+
   const next = {
     defaultApiVersion:
       patch.defaultApiVersion !== undefined
@@ -176,6 +251,7 @@ export async function updateWorkspaceSettings(patch = {}) {
       patch.redactSensitiveMetadata !== undefined
         ? Boolean(patch.redactSensitiveMetadata)
         : existing.redactSensitiveMetadata,
+    archiveDirectory: nextArchiveDir,
     encryptedAiApiKey,
     updatedAt: now,
   };
