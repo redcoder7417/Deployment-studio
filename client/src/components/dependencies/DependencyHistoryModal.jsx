@@ -62,7 +62,7 @@ export default function DependencyHistoryModal({
       isOpen={isOpen}
       onClose={onClose}
       title="Saved Dependency Analyses"
-      subtitle="Load or manage persisted DS-009 dependency test results."
+      subtitle="Load or manage persisted dependency analysis results."
       maxWidth="max-w-4xl"
       footer={
         <button

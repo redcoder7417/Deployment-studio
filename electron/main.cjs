@@ -130,6 +130,10 @@ async function startInProcessBackend() {
   process.env.CLIENT_URL = `http://localhost:${serverPort}`;
   process.env.CLIENT_DIST_PATH = clientDistPath;
   process.env.DEPLOY_STUDIO_DATA_DIR = userDataDir;
+  process.env.DEPLOY_STUDIO_INSTALL_DIR = app.isPackaged
+    ? path.dirname(process.execPath)
+    : path.resolve(__dirname, '..');
+  process.env.DEPLOY_STUDIO_ARCHIVE_DIR = path.join(app.getPath('userData'), 'archives');
   process.env.DEPLOY_STUDIO_DESKTOP = '1';
   // Desktop mode uses DPAPI-protected device-key.enc exclusively, never plaintext env fallback
   delete process.env.ENCRYPTION_KEY;
@@ -291,6 +295,30 @@ if (!gotSingleInstanceLock) {
       return null;
     }
     return desktopApiToken;
+  });
+
+  ipcMain.handle('deploy-studio:select-archive-folder', async (event, defaultDir = '') => {
+    const senderUrl = event.senderFrame?.url || '';
+    const allowedPrefixLocal = `http://localhost:${serverPort}/`;
+    const allowedPrefixLoopback = `http://127.0.0.1:${serverPort}/`;
+    if (
+      !senderUrl.startsWith(allowedPrefixLocal) &&
+      !senderUrl.startsWith(allowedPrefixLoopback)
+    ) {
+      return { canceled: true, folderPath: null };
+    }
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Select Backup Archive Folder',
+      defaultPath:
+        defaultDir && fs.existsSync(defaultDir)
+          ? defaultDir
+          : path.join(app.getPath('userData'), 'archives'),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths?.length) {
+      return { canceled: true, folderPath: null };
+    }
+    return { canceled: false, folderPath: result.filePaths[0] };
   });
 
   app.whenReady().then(async () => {

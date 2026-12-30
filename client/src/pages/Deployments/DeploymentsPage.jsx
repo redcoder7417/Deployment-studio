@@ -20,6 +20,7 @@ import FilterDropdown from '../../components/common/FilterDropdown';
 import StatusBadge from '../../components/common/StatusBadge';
 import EmptyState from '../../components/common/EmptyState';
 import Modal from '../../components/common/Modal';
+import DeploymentPasswordModal from '../../components/security/DeploymentPasswordModal';
 
 export default function DeploymentsPage() {
   const navigate = useNavigate();
@@ -45,6 +46,9 @@ export default function DeploymentsPage() {
   const [sourceOrgId, setSourceOrgId] = useState('');
   const [targetOrgId, setTargetOrgId] = useState('');
   const [deploymentName, setDeploymentName] = useState('');
+  const [deploymentTitleEdited, setDeploymentTitleEdited] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [pendingDeployPayload, setPendingDeployPayload] = useState(null);
   const [testLevel, setTestLevel] = useState('NoTestRun');
   const [testLevelTouched, setTestLevelTouched] = useState(false);
   const [runTestsInput, setRunTestsInput] = useState('');
@@ -63,6 +67,11 @@ export default function DeploymentsPage() {
 
   // Feature 3: Destructive Changes state
   const [deployMode, setDeployMode] = useState('standard'); // 'standard' | 'destructive'
+  const [validationCheck, setValidationCheck] = useState({
+    loading: false,
+    validated: false,
+    validationJob: null,
+  });
   const [destructiveInput, setDestructiveInput] = useState('');
   const [destructivePlacement, setDestructivePlacement] = useState('pre');
   const [purgeOnDelete, setPurgeOnDelete] = useState(false);
@@ -95,18 +104,22 @@ export default function DeploymentsPage() {
         setSavedPackages(list);
         if (packageDraft.components.length === 0 && list.length > 0) {
           setSelectedSource(list[0].packageId);
-          setDeploymentName(`${list[0].name} Release`);
+          setDeploymentName((prev) =>
+            deploymentTitleEdited ? prev : list[0].name || ''
+          );
           if (list[0].sourceOrgId) setSourceOrgId(list[0].sourceOrgId);
           if (list[0].targetOrgId) setTargetOrgId(list[0].targetOrgId);
         } else if (packageDraft.name) {
-          setDeploymentName(`${packageDraft.name} Release`);
+          setDeploymentName((prev) =>
+            deploymentTitleEdited ? prev : packageDraft.name || ''
+          );
         }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [backendConnected, packageDraft.components.length, packageDraft.name]);
+  }, [backendConnected, packageDraft.components.length, packageDraft.name, deploymentTitleEdited]);
 
   useEffect(() => {
     if (connectedOrgs.length === 0) {
@@ -208,13 +221,77 @@ export default function DeploymentsPage() {
     return out;
   }, [destructiveInput]);
 
+  useEffect(() => {
+    if (
+      !backendConnected ||
+      deployMode !== 'standard' ||
+      !targetOrgId ||
+      (!usingDraft && !selectedSource) ||
+      (usingDraft && !hasDraft)
+    ) {
+      setValidationCheck({ loading: false, validated: false, validationJob: null });
+      return undefined;
+    }
+
+    let cancelled = false;
+    setValidationCheck((prev) => ({ ...prev, loading: true }));
+    const payload = {
+      sourceOrgId,
+      targetOrgId,
+      ...(usingDraft
+        ? {
+            apiVersion: packageDraft.apiVersion,
+            components: packageDraft.components.map((c) => ({
+              metadataType: c.metadataType,
+              fullName: c.fullName,
+            })),
+          }
+        : { packageId: selectedSource }),
+    };
+
+    const checker =
+      typeof deploymentService.checkValidationStatus === 'function'
+        ? deploymentService.checkValidationStatus(payload)
+        : Promise.resolve({ data: { validated: false, validationJob: null } });
+
+    checker
+      .then((res) => {
+        if (cancelled) return;
+        setValidationCheck({
+          loading: false,
+          validated: Boolean(res?.data?.validated),
+          validationJob: res?.data?.validationJob || null,
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setValidationCheck({ loading: false, validated: false, validationJob: null });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    backendConnected,
+    deployMode,
+    sourceOrgId,
+    targetOrgId,
+    usingDraft,
+    selectedSource,
+    hasDraft,
+    packageDraft.components,
+    packageDraft.apiVersion,
+  ]);
+
   const canDeploy =
-    deployMode === 'destructive'
+    deploymentName.trim().length >= 2 &&
+    (deployMode === 'destructive'
       ? Boolean(targetOrgId) && parsedDestructiveComponents.length > 0
       : Boolean(sourceOrgId) &&
         Boolean(targetOrgId) &&
         sourceOrgId !== targetOrgId &&
-        ((usingDraft && hasDraft) || (!usingDraft && Boolean(selectedSource)));
+        ((usingDraft && hasDraft) || (!usingDraft && Boolean(selectedSource))) &&
+        validationCheck.validated);
 
   const handlePreviewDestructive = async () => {
     if (!targetOrgId || parsedDestructiveComponents.length === 0) return;
@@ -287,6 +364,50 @@ export default function DeploymentsPage() {
     }
   };
 
+  const executeDeployWithPassword = async (payload, deploymentPassword) => {
+    setIsSubmitting(true);
+    setErrorMessage('');
+    try {
+      const res = await executeTracked(
+        {
+          title:
+            payload.operationType === 'destructive'
+              ? 'Executing Destructive Changes'
+              : 'Executing Salesforce Deployment',
+          stage:
+            payload.operationType === 'destructive'
+              ? 'Submitting destructiveChanges.xml to target organization...'
+              : 'Packaging and submitting deployment to target organization...',
+        },
+        () =>
+          deploymentService.startJob({
+            ...payload,
+            deploymentPassword,
+          })
+      );
+      setActiveJob(res.data);
+      setPasswordModalOpen(false);
+      setPendingDeployPayload(null);
+      setConfirmChecked(false);
+      setTypedDestructiveConfirm('');
+      refreshDeployments?.();
+    } catch (err) {
+      if (isCancelledError(err)) {
+        setErrorMessage('Deployment submission terminated by user.');
+      } else {
+        setErrorMessage(
+          err.response?.data?.message ||
+            err.message ||
+            'Deployment failed to start.'
+        );
+      }
+      setPasswordModalOpen(false);
+      setPendingDeployPayload(null);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleConfirmAndDeploy = async () => {
     if (
       !canDeploy ||
@@ -297,87 +418,59 @@ export default function DeploymentsPage() {
     ) {
       return;
     }
-    setIsSubmitting(true);
-    setErrorMessage('');
-    try {
-      const runTests = runTestsInput
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const prodGuardrailFields = isProdTarget
+    const runTests = runTestsInput
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const prodGuardrailFields = isProdTarget
+      ? {
+          confirmOrgName: typedProdOrgName.trim(),
+          ...(isCriticalProd
+            ? { criticalRiskOverrideReason: criticalOverrideReason.trim() }
+            : {}),
+        }
+      : {};
+    const payload =
+      deployMode === 'destructive'
         ? {
-            confirmOrgName: typedProdOrgName.trim(),
-            ...(isCriticalProd
-              ? { criticalRiskOverrideReason: criticalOverrideReason.trim() }
-              : {}),
+            deploymentName: deploymentName.trim(),
+            targetOrgId,
+            operationType: 'destructive',
+            confirmDeploy: true,
+            confirmDestructiveText: typedDestructiveConfirm.trim(),
+            ...prodGuardrailFields,
+            placement: destructivePlacement,
+            purgeOnDelete,
+            testLevel,
+            runTests,
+            ignoreWarnings,
+            components: parsedDestructiveComponents,
           }
-        : {};
-      const payload =
-        deployMode === 'destructive'
-          ? {
-              deploymentName: deploymentName.trim() || undefined,
-              targetOrgId,
-              operationType: 'destructive',
-              confirmDeploy: true,
-              confirmDestructiveText: typedDestructiveConfirm.trim(),
-              ...prodGuardrailFields,
-              placement: destructivePlacement,
-              purgeOnDelete,
-              testLevel,
-              runTests,
-              ignoreWarnings,
-              components: parsedDestructiveComponents,
-            }
-          : {
-              deploymentName: deploymentName.trim() || undefined,
-              sourceOrgId,
-              targetOrgId,
-              operationType: 'deployment',
-              checkOnly: false,
-              confirmDeploy: true,
-              ...prodGuardrailFields,
-              testLevel,
-              runTests,
-              rollbackOnError,
-              ignoreWarnings,
-              ...(usingDraft
-                ? {
-                    components: packageDraft.components.map((c) => ({
-                      metadataType: c.metadataType,
-                      fullName: c.fullName,
-                    })),
-                  }
-                : { packageId: selectedSource }),
-            };
+        : {
+            deploymentName: deploymentName.trim(),
+            sourceOrgId,
+            targetOrgId,
+            operationType: 'deployment',
+            checkOnly: false,
+            confirmDeploy: true,
+            ...prodGuardrailFields,
+            testLevel,
+            runTests,
+            rollbackOnError,
+            ignoreWarnings,
+            ...(usingDraft
+              ? {
+                  components: packageDraft.components.map((c) => ({
+                    metadataType: c.metadataType,
+                    fullName: c.fullName,
+                  })),
+                }
+              : { packageId: selectedSource }),
+          };
 
-      const res = await executeTracked(
-        {
-          title:
-            deployMode === 'destructive'
-              ? 'Executing Destructive Changes'
-              : 'Executing Salesforce Deployment',
-          stage:
-            deployMode === 'destructive'
-              ? 'Submitting destructiveChanges.xml to target organization...'
-              : 'Packaging and submitting deployment to target organization...',
-        },
-        () => deploymentService.startJob(payload)
-      );
-      setActiveJob(res.data);
-      setConfirmOpen(false);
-      setConfirmChecked(false);
-      setTypedDestructiveConfirm('');
-      refreshDeployments?.();
-    } catch (err) {
-      if (isCancelledError(err)) {
-        setErrorMessage('Deployment submission terminated by user.');
-      } else {
-        setErrorMessage(err.message || 'Deployment failed to start.');
-      }
-      setConfirmOpen(false);
-    } finally {
-      setIsSubmitting(false);
-    }
+    setPendingDeployPayload(payload);
+    setConfirmOpen(false);
+    setPasswordModalOpen(true);
   };
 
   return (
@@ -462,7 +555,16 @@ export default function DeploymentsPage() {
                     id="dep-exec-package"
                     label="Package / Draft"
                     value={selectedSource}
-                    onChange={setSelectedSource}
+                    onChange={(val) => {
+                      setSelectedSource(val);
+                      setDeploymentTitleEdited(false);
+                      if (val === '__DRAFT__') {
+                        setDeploymentName(packageDraft.name || '');
+                      } else {
+                        const pkg = savedPackages.find((p) => p.packageId === val);
+                        setDeploymentName(pkg?.name || '');
+                      }
+                    }}
                     placeholder={inputOptions.length === 0 ? 'No packages or draft' : undefined}
                     options={inputOptions}
                   />
@@ -574,14 +676,18 @@ export default function DeploymentsPage() {
                   htmlFor="dep-exec-name"
                   className="mb-1 block text-xs font-medium text-slate-600"
                 >
-                  Deployment Name
+                  Deployment Title <span className="text-red-500">*</span>
                 </label>
                 <input
                   id="dep-exec-name"
                   type="text"
+                  required
                   value={deploymentName}
-                  onChange={(e) => setDeploymentName(e.target.value)}
-                  placeholder="Release 1.5 Deployment"
+                  onChange={(e) => {
+                    setDeploymentName(e.target.value);
+                    setDeploymentTitleEdited(true);
+                  }}
+                  placeholder="Enter deployment title (min 2 chars)"
                   className="h-8.5 w-full rounded border border-[#E2E8F0] bg-white px-3 text-xs text-slate-800"
                 />
               </div>
@@ -668,6 +774,56 @@ export default function DeploymentsPage() {
                 <span>Ignore Warnings</span>
               </label>
             </div>
+
+            {deployMode === 'standard' &&
+              targetOrgId &&
+              sourceOrgId !== targetOrgId &&
+              ((usingDraft && hasDraft) || (!usingDraft && Boolean(selectedSource))) && (
+                <div
+                  role="status"
+                  className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded border px-3 py-2 text-xs ${
+                    validationCheck.loading
+                      ? 'border-slate-200 bg-slate-50 text-slate-700'
+                      : validationCheck.validated
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : 'border-amber-300 bg-amber-50 text-amber-950'
+                  }`}
+                >
+                  {validationCheck.loading ? (
+                    <span>Checking prior Salesforce validation status for target org...</span>
+                  ) : validationCheck.validated ? (
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                      <span>
+                        Validated package ready:{' '}
+                        <strong>
+                          {validationCheck.validationJob?.deploymentName || 'Check-Only Validation'}
+                        </strong>
+                        {validationCheck.validationJob?.completedAt
+                          ? ` (${validationCheck.validationJob.completedAt.slice(0, 16).replace('T', ' ')})`
+                          : ''}
+                      </span>
+                    </span>
+                  ) : (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                        <span>
+                          Deployments can only be processed for validated packages. Run a Check-Only Validation against{' '}
+                          <strong>{targetOrg?.name || 'target org'}</strong> first.
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/risk-validation')}
+                        className="shrink-0 font-semibold text-[#004AC6] underline"
+                      >
+                        Go to Risk &amp; Validation →
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
 
             {isProdTarget && (
               <div className="mt-3 flex items-center gap-2 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
@@ -938,6 +1094,19 @@ export default function DeploymentsPage() {
           )}
         </div>
       </Modal>
+      <DeploymentPasswordModal
+        isOpen={passwordModalOpen}
+        onClose={() => {
+          setPasswordModalOpen(false);
+          setPendingDeployPayload(null);
+        }}
+        actionLabel={pendingDeployPayload?.deploymentName || 'Salesforce Deployment'}
+        onAuthorized={(pwd) => {
+          if (pendingDeployPayload) {
+            executeDeployWithPassword(pendingDeployPayload, pwd);
+          }
+        }}
+      />
     </div>
   );
 }

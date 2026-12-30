@@ -319,7 +319,19 @@ test('DS-008 package management CRUD, versioning, restore, import, export, and v
     const expJson = JSON.parse(await expJsonRes.text());
     assert.equal(expJson.activeVersion, 3);
 
-    // 5. Import package.xml and save directly
+    // 5. Importing package.xml without user-typed title must fail (no Imported Package default)
+    const missingTitleImport = await apiFetch(`${baseUrl}/packages/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        save: false,
+        xml: expXmlText,
+      }),
+    });
+    assert.equal(missingTitleImport.status, 400);
+    assert.equal((await missingTitleImport.json()).code, 'INVALID_PACKAGE_NAME');
+
+    // Import package.xml with user-typed title and save directly
     const importRes = await apiFetch(`${baseUrl}/packages/import`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

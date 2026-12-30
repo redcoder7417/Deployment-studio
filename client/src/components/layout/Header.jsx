@@ -17,10 +17,6 @@ import {
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import { getRouteMeta } from '../../utils/navigation';
-import {
-  MOCK_METADATA_COMPONENTS,
-  MOCK_NOTIFICATIONS,
-} from '../../utils/mockData';
 import { useClickOutside } from '../../hooks/useClickOutside';
 
 export default function Header({ onOpenMobileNav }) {
@@ -29,13 +25,17 @@ export default function Header({ onOpenMobileNav }) {
   const {
     organizations,
     deployments,
+    packageDraft,
     aiAgentOpen,
     toggleAiAgent,
     globalSearch,
     setGlobalSearch,
-    activeEnvironment,
-    setActiveEnvironment,
   } = useAppContext();
+
+  const connectedOrgs = useMemo(
+    () => organizations.filter((o) => o.connectionStatus === 'Connected'),
+    [organizations]
+  );
 
   const displayName = 'Local Workspace';
   const initials = 'DS';
@@ -87,39 +87,40 @@ export default function Header({ onOpenMobileNav }) {
         icon: Building2,
       }));
 
-    const mdMatches = MOCK_METADATA_COMPONENTS.filter(
-      (item) =>
-        item.apiName.toLowerCase().includes(q) ||
-        item.type.toLowerCase().includes(q)
-    )
+    const pkgMatches = (packageDraft?.components || [])
+      .filter(
+        (item) =>
+          String(item.fullName || '').toLowerCase().includes(q) ||
+          String(item.metadataType || '').toLowerCase().includes(q)
+      )
       .slice(0, 3)
       .map((item) => ({
-        id: item.id,
-        category: 'Metadata',
-        title: item.apiName,
-        subtitle: `${item.type} • v${item.apiVersion}`,
-        path: '/metadata-explorer',
+        id: `pkg-${item.metadataType}-${item.fullName}`,
+        category: 'Package Draft',
+        title: item.fullName,
+        subtitle: `${item.metadataType} • ${item.sourceOrigin || 'Package Builder'}`,
+        path: '/package-builder',
         icon: Database,
       }));
 
     const depMatches = deployments
       .filter(
         (dep) =>
-          dep.deploymentName.toLowerCase().includes(q) ||
-          dep.jobId.toLowerCase().includes(q)
+          String(dep.deploymentName || '').toLowerCase().includes(q) ||
+          String(dep.jobId || '').toLowerCase().includes(q)
       )
       .slice(0, 3)
       .map((dep) => ({
-        id: dep.id,
+        id: dep.jobId || dep.id,
         category: 'Deployment',
         title: dep.deploymentName,
-        subtitle: `${dep.jobId} • ${dep.deploymentStatus}`,
-        path: '/deployment-tracker',
+        subtitle: `${dep.jobId} • ${dep.status || dep.deploymentStatus}`,
+        path: '/process-monitor',
         icon: ClipboardCheck,
       }));
 
-    return [...orgMatches, ...mdMatches, ...depMatches];
-  }, [globalSearch, organizations, deployments]);
+    return [...orgMatches, ...pkgMatches, ...depMatches];
+  }, [globalSearch, organizations, deployments, packageDraft]);
 
   const handleSelectSearchResult = (path) => {
     setOpenMenu(null);
@@ -192,11 +193,11 @@ export default function Header({ onOpenMobileNav }) {
           {openMenu === 'search' && globalSearch.trim().length > 0 && (
             <div className="absolute right-0 left-0 z-30 mt-2 overflow-hidden rounded-[16px] border border-[#C3C6D7]/60 bg-white/95 shadow-xl backdrop-blur-xl">
               <div className="border-b border-[#E2E8F0] bg-slate-50 px-3 py-1.5 text-[11px] font-medium text-slate-500">
-                Quick Search (Demo Data)
+                Quick Search
               </div>
               {searchResults.length === 0 ? (
                 <div className="px-3 py-3 text-xs text-slate-500">
-                  No matching demo records found.
+                  No matching organizations, package items, or jobs found.
                 </div>
               ) : (
                 <ul className="max-h-72 divide-y divide-[#E2E8F0] overflow-y-auto">
@@ -246,36 +247,48 @@ export default function Header({ onOpenMobileNav }) {
               className="h-2 w-2 rounded-full bg-[#0F766E]"
               aria-hidden="true"
             />
-            <span className="hidden sm:inline">{activeEnvironment}</span>
+            <span className="hidden sm:inline">
+              {connectedOrgs.length > 0
+                ? `${connectedOrgs.length} Connected Org${connectedOrgs.length === 1 ? '' : 's'}`
+                : 'No Orgs Connected'}
+            </span>
             <ChevronDown className="h-3.5 w-3.5 text-[#115E59]/70" aria-hidden="true" />
           </button>
 
           {openMenu === 'env' && (
-            <div className="absolute right-0 z-30 mt-2 w-60 rounded-[16px] border border-[#C3C6D7]/60 bg-white/95 p-2 shadow-xl backdrop-blur-xl">
+            <div className="absolute right-0 z-30 mt-2 w-64 rounded-[16px] border border-[#C3C6D7]/60 bg-white/95 p-2 shadow-xl backdrop-blur-xl">
               <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                Workspace Context
+                Connected Environments
               </div>
-              {['Demo Workspace', 'Non-Production Preview'].map((env) => (
-                <button
-                  key={env}
-                  type="button"
-                  onClick={() => {
-                    setActiveEnvironment(env);
-                    setOpenMenu(null);
-                  }}
-                  className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs ${
-                    activeEnvironment === env
-                      ? 'bg-blue-50 font-medium text-[#2563EB]'
-                      : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <span>{env}</span>
-                  <span className="text-[10px] text-slate-400">Local</span>
-                </button>
-              ))}
-              <div className="mt-1 border-t border-[#E2E8F0] px-2 pt-1.5 text-[11px] text-slate-500">
-                Displaying local demonstration data only. No live Salesforce orgs connected.
-              </div>
+              {connectedOrgs.length === 0 ? (
+                <div className="px-2 py-2 text-xs text-slate-500">
+                  No Salesforce organizations connected yet.
+                </div>
+              ) : (
+                <ul className="max-h-48 space-y-0.5 overflow-y-auto">
+                  {connectedOrgs.map((org) => (
+                    <li
+                      key={org.id}
+                      className="flex items-center justify-between rounded px-2 py-1.5 text-xs text-slate-700"
+                    >
+                      <span className="truncate font-medium">{org.name}</span>
+                      <span className="ml-2 shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                        {org.environmentType}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  navigate('/organizations');
+                }}
+                className="mt-1.5 w-full border-t border-[#E2E8F0] px-2 pt-2 text-left text-[11px] font-semibold text-[#004AC6] hover:underline"
+              >
+                Manage Organizations →
+              </button>
             </div>
           )}
         </div>
@@ -294,39 +307,65 @@ export default function Header({ onOpenMobileNav }) {
             className="relative flex h-10 w-10 items-center justify-center rounded-[12px] border border-[#C3C6D7]/60 bg-white/80 text-[#434655] backdrop-blur-md transition-colors hover:bg-[#F3F3FE] hover:text-[#191B23]"
           >
             <Bell className="h-4 w-4" aria-hidden="true" />
-            <span
-              className="absolute top-2 right-2 h-2 w-2 rounded-full bg-[#2563EB]"
-              aria-hidden="true"
-            />
+            {deployments.some(
+              (d) =>
+                d.status === 'Running' ||
+                d.status === 'Queued' ||
+                d.status === 'Failed' ||
+                d.status === 'Unknown'
+            ) && (
+              <span
+                className="absolute top-2 right-2 h-2 w-2 rounded-full bg-[#2563EB]"
+                aria-hidden="true"
+              />
+            )}
           </button>
 
           {openMenu === 'notifications' && (
             <div className="absolute right-0 z-30 mt-2 w-80 overflow-hidden rounded-[16px] border border-[#C3C6D7]/60 bg-white/95 shadow-xl backdrop-blur-xl">
               <div className="flex items-center justify-between border-b border-[#E2E8F0] px-3.5 py-2.5">
                 <span className="text-xs font-semibold text-slate-800">
-                  Notifications
+                  Recent Activity
                 </span>
                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                  Demo Feed
+                  {deployments.length} Job{deployments.length === 1 ? '' : 's'}
                 </span>
               </div>
-              <ul className="divide-y divide-[#E2E8F0]">
-                {MOCK_NOTIFICATIONS.map((item) => (
-                  <li key={item.id} className="px-3.5 py-2.5 hover:bg-slate-50">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-slate-800">
-                        {item.title}
-                      </span>
-                      <span className="shrink-0 text-[10px] text-slate-400">
-                        {item.time}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      {item.detail}
-                    </p>
-                  </li>
-                ))}
-              </ul>
+              {deployments.length === 0 ? (
+                <div className="px-3.5 py-4 text-xs text-slate-500">
+                  No recent validation or deployment activity.
+                </div>
+              ) : (
+                <ul className="max-h-72 divide-y divide-[#E2E8F0] overflow-y-auto">
+                  {deployments.slice(0, 5).map((item) => (
+                    <li key={item.jobId}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          navigate('/process-monitor');
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-medium text-slate-800">
+                            {item.deploymentName}
+                          </span>
+                          <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            {item.status}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                          {item.targetOrg?.name || 'Target Org'} •{' '}
+                          {String(item.completedAt || item.startedAt || '')
+                            .slice(0, 16)
+                            .replace('T', ' ')}
+                        </p>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
         </div>
@@ -365,12 +404,12 @@ export default function Header({ onOpenMobileNav }) {
             <div className="absolute right-0 z-30 mt-2 w-72 rounded-[16px] border border-[#C3C6D7]/60 bg-white/95 p-4 shadow-xl backdrop-blur-xl">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
                 <Info className="h-4 w-4 text-[#2563EB]" aria-hidden="true" />
-                Deploy Studio Foundation
+                Deploy Studio
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                This initial UI release demonstrates navigation, organization
-                management, metadata browsing, comparison previews, and
-                deployment tracking using local sample data.
+                Standalone Salesforce DevOps workspace for metadata exploration,
+                org comparison, dependency analysis, check-only validation,
+                password-protected deployments, and verified history archives.
               </p>
               <div className="mt-2.5 border-t border-[#E2E8F0] pt-2 text-[11px] text-slate-500">
                 API Target:{' '}

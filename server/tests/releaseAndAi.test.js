@@ -20,6 +20,7 @@ import {
   buildRetrieveManifestSoap,
 } from '../src/integrations/salesforce/salesforceXml.service.js';
 import { startValidationOrDeployment } from '../src/modules/deployments/deployment.service.js';
+import { setupInitialDeploymentPassword } from '../src/modules/security/security.service.js';
 import { generateDeploymentWorkbookBuffer } from '../src/modules/tracker/xlsxWorkbook.generator.js';
 import { analyzeSalesforceErrors } from '../src/modules/ai/errorAnalyzer.service.js';
 import {
@@ -146,6 +147,7 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        deploymentName: 'Unconfirmed Order Core',
         packageId: pkg.packageId,
         sourceOrgId: devOrg.id,
         targetOrgId: prodOrg.id,
@@ -157,9 +159,23 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
     const unconfirmedBody = await unconfirmedRes.json();
     assert.equal(unconfirmedBody.code, 'DEPLOY_CONFIRMATION_REQUIRED');
 
+    // Phase 2 (Titles): Missing deployment/validation title must fail (no Ad-hoc Package default)
+    await assert.rejects(
+      () =>
+        startValidationOrDeployment({
+          packageId: pkg.packageId,
+          sourceOrgId: devOrg.id,
+          targetOrgId: prodOrg.id,
+          operationType: 'validation',
+          checkOnly: true,
+        }),
+      (err) => err.code === 'INVALID_DEPLOYMENT_TITLE'
+    );
+
     // 3. DS-012 / DS-013 / DS-014 Validation & Deployment lifecycle with mocked Salesforce adapters
     const valJob = await startValidationOrDeployment(
       {
+        deploymentName: 'Order Core Validation v1',
         packageId: pkg.packageId,
         sourceOrgId: devOrg.id,
         targetOrgId: prodOrg.id,
@@ -215,8 +231,13 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
     assert.ok(valJob.events.length >= 4);
 
     // Failed deployment run to verify failure tracking & analytics
+    setupInitialDeploymentPassword({
+      password: 'TestDeployPassword!2026',
+      confirmPassword: 'TestDeployPassword!2026',
+    });
     const failJob = await startValidationOrDeployment(
       {
+        deploymentName: 'Order Core Release v1',
         packageId: pkg.packageId,
         sourceOrgId: devOrg.id,
         targetOrgId: prodOrg.id,
@@ -224,6 +245,7 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
         checkOnly: false,
         confirmDeploy: true,
         confirmOrgName: prodOrg.name,
+        deploymentPassword: 'TestDeployPassword!2026',
         testLevel: 'RunLocalTests',
         waitForCompletion: true,
       },

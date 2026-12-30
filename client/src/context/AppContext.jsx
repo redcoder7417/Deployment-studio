@@ -84,6 +84,7 @@ export function AppProvider({ children }) {
 
       return {
         ...prev,
+        name: meta.name !== undefined ? meta.name : prev.name,
         sourceOrgId: meta.sourceOrgId || prev.sourceOrgId,
         targetOrgId: meta.targetOrgId || prev.targetOrgId,
         components: nextComponents,

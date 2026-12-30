@@ -1,5 +1,6 @@
 import {
   cancelDeploymentJob,
+  checkPackageValidationStatus,
   getDeploymentAnalytics,
   getDeploymentBackupInfo,
   getDeploymentJob,
@@ -10,6 +11,15 @@ import {
   startValidationOrDeployment,
   syncDeploymentJobStatus,
 } from './deployment.service.js';
+
+export async function checkValidationStatusHandler(req, res, next) {
+  try {
+    const data = await checkPackageValidationStatus(req.body || {});
+    res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+}
 
 export async function startDeploymentHandler(req, res, next) {
   try {

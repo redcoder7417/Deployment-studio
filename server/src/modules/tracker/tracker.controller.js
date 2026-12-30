@@ -26,7 +26,7 @@ export async function exportTrackerExcelHandler(req, res, next) {
       const headers = [
         'Job ID',
         'Salesforce Async ID',
-        'Deployment Name',
+        'Deployment Title',
         'Source Org',
         'Target Org',
         'Component Count',

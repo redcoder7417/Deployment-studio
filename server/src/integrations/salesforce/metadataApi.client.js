@@ -28,6 +28,27 @@ function nextBackoffDelay(currentMs, maxIntervalMs) {
   return Math.min(Math.max(Math.round(currentMs * 1.5), 1), maxIntervalMs);
 }
 
+function isTemporaryRetrieveStatusError(error) {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const status = Number(error.statusCode || error?.response?.status || 0);
+  if (
+    code === 'SF_NETWORK_ERROR' ||
+    code === 'SF_RATE_LIMIT' ||
+    code === 'ETIMEDOUT' ||
+    code === 'ECONNRESET' ||
+    code === 'ECONNREFUSED' ||
+    code === 'EAI_AGAIN' ||
+    code === 'ESOCKETTIMEDOUT' ||
+    code === 'EPIPE' ||
+    code === 'ENOTFOUND' ||
+    code === 'ECONNABORTED'
+  ) {
+    return true;
+  }
+  return status === 429 || status >= 500;
+}
+
 async function postSoapRequest({
   instanceUrl,
   soapEnvelope,
@@ -331,18 +352,28 @@ export async function retrieveAndExtract({
       );
     }
 
-    statusResult = await checkRetrieveStatus({
-      instanceUrl,
-      accessToken,
-      asyncProcessId: started.asyncProcessId,
-      includeZip: true,
-      apiVersion,
-      httpClient,
-      signal,
-    });
+    try {
+      statusResult = await checkRetrieveStatus({
+        instanceUrl,
+        accessToken,
+        asyncProcessId: started.asyncProcessId,
+        includeZip: true,
+        apiVersion,
+        httpClient,
+        signal,
+      });
 
-    if (statusResult.done) {
-      break;
+      if (statusResult.done) {
+        break;
+      }
+    } catch (pollErr) {
+      if (
+        pollErr?.code === 'RETRIEVE_CANCELLED' ||
+        pollErr?.code === 'OPERATION_CANCELLED' ||
+        !isTemporaryRetrieveStatusError(pollErr)
+      ) {
+        throw pollErr;
+      }
     }
 
     if (maxPolls !== undefined && attempt >= maxPolls) {
@@ -428,16 +459,26 @@ export async function retrievePackageZip({
   let currentDelay = Math.max(Number(pollIntervalMs) || 1, 1);
 
   for (let attempt = 1; maxPolls === undefined || attempt <= maxPolls; attempt += 1) {
-    statusResult = await checkRetrieveStatus({
-      instanceUrl,
-      accessToken,
-      asyncProcessId: startRes.id,
-      includeZip: true,
-      apiVersion,
-      httpClient,
-      signal,
-    });
-    if (statusResult.done) break;
+    try {
+      statusResult = await checkRetrieveStatus({
+        instanceUrl,
+        accessToken,
+        asyncProcessId: startRes.id,
+        includeZip: true,
+        apiVersion,
+        httpClient,
+        signal,
+      });
+      if (statusResult.done) break;
+    } catch (pollErr) {
+      if (
+        pollErr?.code === 'RETRIEVE_CANCELLED' ||
+        pollErr?.code === 'OPERATION_CANCELLED' ||
+        !isTemporaryRetrieveStatusError(pollErr)
+      ) {
+        throw pollErr;
+      }
+    }
     if (maxPolls !== undefined && attempt >= maxPolls) break;
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) break;

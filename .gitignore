@@ -30,3 +30,7 @@ out/
 *.blockmap
 *.log
 npm-debug.log*
+
+
+#files
+authFile.json   

@@ -332,6 +332,53 @@ function initializeSchema(db) {
       created_at TEXT NOT NULL,
       FOREIGN KEY (job_id) REFERENCES deployment_jobs(job_id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS security_credentials (
+      id TEXT PRIMARY KEY,
+      password_salt TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      failed_attempts INTEGER NOT NULL DEFAULT 0,
+      locked_until TEXT,
+      last_failed_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS security_recovery_codes (
+      id TEXT PRIMARY KEY,
+      code_salt TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS security_audit_log (
+      id TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      details_json TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sec_audit_created
+      ON security_audit_log (created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS deployment_archives (
+      archive_id TEXT PRIMARY KEY,
+      file_name TEXT NOT NULL,
+      archive_path TEXT NOT NULL,
+      archive_dir TEXT NOT NULL,
+      manifest_sha256 TEXT NOT NULL,
+      job_count INTEGER NOT NULL DEFAULT 0,
+      backup_count INTEGER NOT NULL DEFAULT 0,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      verified_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_archives_created
+      ON deployment_archives (created_at DESC);
   `);
 
   // Ensure new created_date / created_by columns exist on pre-existing databases
@@ -373,6 +420,9 @@ function initializeSchema(db) {
   }
   if (!jobColNames.has('confirmed_org_name')) {
     db.exec('ALTER TABLE deployment_jobs ADD COLUMN confirmed_org_name TEXT');
+  }
+  if (!jobColNames.has('content_hash')) {
+    db.exec('ALTER TABLE deployment_jobs ADD COLUMN content_hash TEXT');
   }
 }
 

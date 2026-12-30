@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Archive,
   CheckCircle2,
   KeyRound,
   Loader2,
   Save,
+  Shield,
   Sparkles,
 } from 'lucide-react';
 import settingsService from '../../services/settingsService';
+import securityService from '../../services/securityService';
 import PageHeader from '../../components/common/PageHeader';
 import FilterDropdown from '../../components/common/FilterDropdown';
 import LoadingState from '../../components/common/LoadingState';
@@ -42,6 +45,7 @@ export default function SettingsPage() {
   const [detectionNotice, setDetectionNotice] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [savedNotice, setSavedNotice] = useState('');
+  const [securityStatus, setSecurityStatus] = useState(null);
   const lastAutoDetectedKeyRef = useRef('');
   const savedAiOriginRef = useRef({
     aiProvider: 'offline',
@@ -54,6 +58,8 @@ export default function SettingsPage() {
     defaultTestLevel: 'NoTestRun',
     rollbackOnError: true,
     requireValidationBeforeProd: true,
+    archiveDirectory: '',
+    effectiveArchiveDirectory: '',
     aiProvider: 'offline',
     aiModel: 'gpt-4o-mini',
     aiBaseUrl: '',
@@ -63,9 +69,11 @@ export default function SettingsPage() {
   });
 
   useEffect(() => {
-    settingsService
-      .getSettings()
-      .then((res) => {
+    Promise.all([
+      settingsService.getSettings(),
+      securityService.getStatus().catch(() => null),
+    ])
+      .then(([res, secRes]) => {
         const data = res.data || {};
         savedAiOriginRef.current = {
           aiProvider: data.aiProvider || 'offline',
@@ -75,8 +83,13 @@ export default function SettingsPage() {
         setForm((prev) => ({
           ...prev,
           ...data,
+          archiveDirectory: data.archiveDirectory || '',
+          effectiveArchiveDirectory: data.effectiveArchiveDirectory || '',
           aiApiKey: '',
         }));
+        if (secRes?.data) {
+          setSecurityStatus(secRes.data);
+        }
       })
       .catch((err) => setErrorMessage(err.message || 'Failed to load settings.'))
       .finally(() => setLoading(false));
@@ -107,6 +120,7 @@ export default function SettingsPage() {
         defaultTestLevel: form.defaultTestLevel,
         rollbackOnError: form.rollbackOnError,
         requireValidationBeforeProd: form.requireValidationBeforeProd,
+        archiveDirectory: form.archiveDirectory,
         aiProvider: form.aiProvider,
         aiModel: form.aiModel,
         aiBaseUrl: form.aiBaseUrl,
@@ -320,10 +334,70 @@ export default function SettingsPage() {
             </div>
           </div>
 
+          {/* Archive Storage & Deployment Security */}
+          <div className="stitch-glass-card p-5">
+            <h2 className="font-headline mb-1 flex items-center gap-2 text-[15px] font-semibold text-[#191B23]">
+              <Archive className="h-4 w-4 text-[#004AC6]" aria-hidden="true" />
+              Archive Storage & Deployment Security
+            </h2>
+            <p className="mb-3 text-xs text-slate-500">
+              Archives are stored outside the application install directory and SHA-256 verified before history reset or restore.
+            </p>
+            <div className="space-y-3">
+              <div>
+                <label
+                  htmlFor="set-archive-dir"
+                  className="mb-1 block text-xs font-medium text-slate-600"
+                >
+                  Custom Archive Folder Path (optional — leave blank for default outside install folder)
+                </label>
+                <input
+                  id="set-archive-dir"
+                  type="text"
+                  value={form.archiveDirectory}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, archiveDirectory: e.target.value }))
+                  }
+                  placeholder={form.effectiveArchiveDirectory || 'Default OS user archive directory'}
+                  className="h-10 w-full rounded-[12px] border border-[#C3C6D7]/70 bg-[#F3F3FE]/85 px-3.5 font-mono text-xs text-[#191B23] focus:border-[#004AC6] focus:bg-white focus:outline-none"
+                />
+                {form.effectiveArchiveDirectory && (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Active Archive Path:{' '}
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-700">
+                      {form.effectiveArchiveDirectory}
+                    </code>
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 rounded-[10px] border border-[#E2E8F0] bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <Shield className="h-3.5 w-3.5 text-[#004AC6]" />
+                  Deployment Password:{' '}
+                  <strong>
+                    {securityStatus?.hasPassword ? 'Configured' : 'Not Configured (prompted on first real deploy)'}
+                  </strong>
+                </span>
+                {securityStatus?.hasPassword && (
+                  <span>
+                    Remaining Recovery Codes:{' '}
+                    <strong>{securityStatus.remainingRecoveryCodes} / 8</strong>
+                  </span>
+                )}
+                {securityStatus?.isLocked && (
+                  <span className="font-semibold text-red-700">
+                    Locked until {securityStatus.lockedUntil}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
           {/* LLM Provider Configuration */}
           <div className="stitch-glass-card border-[#004AC6]/25 p-5">
             <h2 className="font-headline mb-1 text-[15px] font-semibold text-[#191B23]">
-              AI & LLM Provider Integration (DS-019)
+              AI &amp; LLM Provider Integration
             </h2>
             <p className="mb-3 text-xs text-slate-500">
               API keys are encrypted at rest with AES-256-GCM on the backend and never returned to the browser.
