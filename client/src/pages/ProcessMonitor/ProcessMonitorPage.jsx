@@ -16,6 +16,7 @@ import DataTable from '../../components/common/DataTable';
 import StatusBadge from '../../components/common/StatusBadge';
 import LoadingState from '../../components/common/LoadingState';
 import Modal from '../../components/common/Modal';
+import DeploymentPasswordModal from '../../components/security/DeploymentPasswordModal';
 import { useAppContext } from '../../context/AppContext';
 
 export default function ProcessMonitorPage() {
@@ -30,8 +31,11 @@ export default function ProcessMonitorPage() {
   const [rollbackResult, setRollbackResult] = useState(null);
   const [rollbackLoading, setRollbackLoading] = useState(false);
   const [qdTargetJob, setQdTargetJob] = useState(null);
+  const [qdTitle, setQdTitle] = useState('');
   const [qdOrgConfirm, setQdOrgConfirm] = useState('');
   const [qdOverrideReason, setQdOverrideReason] = useState('');
+  const [pmPasswordModalOpen, setPmPasswordModalOpen] = useState(false);
+  const [pendingQdPayload, setPendingQdPayload] = useState(null);
 
   const fetchJobs = useCallback(async () => {
     try {
@@ -114,20 +118,42 @@ export default function ProcessMonitorPage() {
       });
       setSelectedJob(res.data);
       setQdTargetJob(null);
+      setPmPasswordModalOpen(false);
+      setPendingQdPayload(null);
       fetchJobs();
     } catch (err) {
-      setErrorMessage(err.message || 'Quick deploy failed to start.');
+      setErrorMessage(
+        err.response?.data?.message || err.message || 'Quick deploy failed to start.'
+      );
+      setPmPasswordModalOpen(false);
+      setPendingQdPayload(null);
     }
   };
 
   const handleQuickDeployJob = async (row) => {
-    if (row?.targetOrg?.environmentType === 'Production') {
-      setQdOrgConfirm('');
-      setQdOverrideReason('');
-      setQdTargetJob(row);
-      return;
-    }
-    await submitQuickDeployJob(row.jobId);
+    setQdTitle(row?.deploymentName ? `${row.deploymentName} Quick Deploy` : '');
+    setQdOrgConfirm('');
+    setQdOverrideReason('');
+    setQdTargetJob(row);
+  };
+
+  const handleProceedPmQuickDeploy = () => {
+    if (!qdTargetJob || qdTitle.trim().length < 2) return;
+    const isProd = qdTargetJob?.targetOrg?.environmentType === 'Production';
+    setPendingQdPayload({
+      jobId: qdTargetJob.jobId,
+      deploymentName: qdTitle.trim(),
+      ...(isProd
+        ? {
+            confirmOrgName: qdOrgConfirm.trim(),
+            ...(qdOverrideReason.trim()
+              ? { criticalRiskOverrideReason: qdOverrideReason.trim() }
+              : {}),
+          }
+        : {}),
+    });
+    setQdTargetJob(null);
+    setPmPasswordModalOpen(true);
   };
 
   const handleOpenRollback = async (row) => {
@@ -504,7 +530,7 @@ export default function ProcessMonitorPage() {
       <Modal
         isOpen={Boolean(qdTargetJob)}
         onClose={() => setQdTargetJob(null)}
-        title={`Confirm Production Quick Deploy — ${qdTargetJob?.deploymentName || ''}`}
+        title={`Confirm Quick Deploy — ${qdTargetJob?.deploymentName || ''}`}
         size="md"
         footer={
           <>
@@ -517,55 +543,90 @@ export default function ProcessMonitorPage() {
             </button>
             <button
               type="button"
-              disabled={qdOrgConfirm.trim() !== (qdTargetJob?.targetOrg?.name || '')}
-              onClick={() =>
-                submitQuickDeployJob(qdTargetJob.jobId, {
-                  confirmOrgName: qdOrgConfirm.trim(),
-                  ...(qdOverrideReason.trim()
-                    ? { criticalRiskOverrideReason: qdOverrideReason.trim() }
-                    : {}),
-                })
+              disabled={
+                qdTitle.trim().length < 2 ||
+                (qdTargetJob?.targetOrg?.environmentType === 'Production' &&
+                  qdOrgConfirm.trim() !== (qdTargetJob?.targetOrg?.name || ''))
               }
+              onClick={handleProceedPmQuickDeploy}
               className="stitch-btn-primary text-xs"
             >
-              Confirm Quick Deploy
+              Continue to Authorization
             </button>
           </>
         }
       >
         <div className="space-y-3 text-xs text-slate-700">
           <p>
-            Confirm Quick Deploy into Production org{' '}
+            Confirm Quick Deploy into{' '}
+            {qdTargetJob?.targetOrg?.environmentType === 'Production'
+              ? 'Production org '
+              : 'org '}
             <strong className="text-slate-900">{qdTargetJob?.targetOrg?.name}</strong>.
           </p>
           <div>
-            <label htmlFor="pm-qd-org" className="mb-1 block font-semibold text-slate-900">
-              Type <code className="rounded bg-slate-100 px-1 font-mono">{qdTargetJob?.targetOrg?.name}</code> to confirm:
+            <label htmlFor="pm-qd-title" className="mb-1 block font-semibold text-slate-900">
+              Deployment Title <span className="text-red-500">*</span>
             </label>
             <input
-              id="pm-qd-org"
+              id="pm-qd-title"
               type="text"
-              value={qdOrgConfirm}
-              onChange={(e) => setQdOrgConfirm(e.target.value)}
-              placeholder={qdTargetJob?.targetOrg?.name}
-              className="h-9 w-full rounded border border-amber-300 bg-white px-3 text-xs text-slate-900"
-            />
-          </div>
-          <div>
-            <label htmlFor="pm-qd-override" className="mb-1 block font-medium text-slate-700">
-              Critical Risk Override Reason (if applicable)
-            </label>
-            <input
-              id="pm-qd-override"
-              type="text"
-              value={qdOverrideReason}
-              onChange={(e) => setQdOverrideReason(e.target.value)}
-              placeholder="Optional unless risk score is Critical"
+              required
+              value={qdTitle}
+              onChange={(e) => setQdTitle(e.target.value)}
+              placeholder="Enter quick deploy title"
               className="h-9 w-full rounded border border-[#E2E8F0] bg-white px-3 text-xs text-slate-900"
             />
           </div>
+          {qdTargetJob?.targetOrg?.environmentType === 'Production' && (
+            <>
+              <div>
+                <label htmlFor="pm-qd-org" className="mb-1 block font-semibold text-slate-900">
+                  Type <code className="rounded bg-slate-100 px-1 font-mono">{qdTargetJob?.targetOrg?.name}</code> to confirm:
+                </label>
+                <input
+                  id="pm-qd-org"
+                  type="text"
+                  value={qdOrgConfirm}
+                  onChange={(e) => setQdOrgConfirm(e.target.value)}
+                  placeholder={qdTargetJob?.targetOrg?.name}
+                  className="h-9 w-full rounded border border-amber-300 bg-white px-3 text-xs text-slate-900"
+                />
+              </div>
+              <div>
+                <label htmlFor="pm-qd-override" className="mb-1 block font-medium text-slate-700">
+                  Critical Risk Override Reason (if applicable)
+                </label>
+                <input
+                  id="pm-qd-override"
+                  type="text"
+                  value={qdOverrideReason}
+                  onChange={(e) => setQdOverrideReason(e.target.value)}
+                  placeholder="Optional unless risk score is Critical"
+                  className="h-9 w-full rounded border border-[#E2E8F0] bg-white px-3 text-xs text-slate-900"
+                />
+              </div>
+            </>
+          )}
         </div>
       </Modal>
+
+      <DeploymentPasswordModal
+        isOpen={pmPasswordModalOpen}
+        onClose={() => {
+          setPmPasswordModalOpen(false);
+          setPendingQdPayload(null);
+        }}
+        actionLabel={pendingQdPayload?.deploymentName || 'Quick Deploy'}
+        onAuthorized={(pwd) => {
+          if (!pendingQdPayload) return;
+          const { jobId, ...rest } = pendingQdPayload;
+          submitQuickDeployJob(jobId, {
+            ...rest,
+            deploymentPassword: pwd,
+          });
+        }}
+      />
     </div>
   );
 }

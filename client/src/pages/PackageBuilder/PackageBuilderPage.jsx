@@ -426,7 +426,10 @@ export default function PackageBuilderPage() {
         metadataType: c.metadataType,
         fullName: c.fullName,
         sourceOrigin: 'Imported package.xml',
-      }))
+      })),
+      {
+        name: imported.name || undefined,
+      }
     );
     setNotice({
       type: 'success',
@@ -499,7 +502,9 @@ export default function PackageBuilderPage() {
         badge={
           packageDraft.packageId
             ? `${packageDraft.name} • v${packageDraft.currentVersion}`
-            : `${packageDraft.components.length} Components`
+            : packageDraft.name
+              ? `${packageDraft.name} • ${packageDraft.components.length} Components`
+              : `${packageDraft.components.length} Components`
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">

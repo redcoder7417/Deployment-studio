@@ -10,6 +10,8 @@ import deploymentService from '../services/deploymentService';
 import trackerService from '../services/trackerService';
 import settingsService from '../services/settingsService';
 import aiService from '../services/aiService';
+import securityService from '../services/securityService';
+import archiveService from '../services/archiveService';
 import RiskValidationPage from './RiskValidation/RiskValidationPage';
 import DeploymentsPage from './Deployments/DeploymentsPage';
 import ProcessMonitorPage from './ProcessMonitor/ProcessMonitorPage';
@@ -49,6 +51,25 @@ vi.mock('../services/settingsService', () => ({
 }));
 vi.mock('../services/aiService', () => ({
   default: { askAgent: vi.fn(), assist: vi.fn(), analyzeErrors: vi.fn(), getUsage: vi.fn() },
+}));
+vi.mock('../services/securityService', () => ({
+  default: {
+    getStatus: vi.fn(),
+    setupPassword: vi.fn(),
+    verifyPassword: vi.fn(),
+    recoverPassword: vi.fn(),
+    listAuditLogs: vi.fn(),
+  },
+}));
+vi.mock('../services/archiveService', () => ({
+  default: {
+    listArchives: vi.fn(),
+    resetHistory: vi.fn(),
+    inspectArchive: vi.fn(),
+    inspectUploadedArchive: vi.fn(),
+    restoreFromArchive: vi.fn(),
+    downloadArchiveBlob: vi.fn(),
+  },
 }));
 
 function renderWithApp(ui) {
@@ -119,6 +140,27 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
         details: { componentFailures: [] },
       },
     });
+    securityService.getStatus.mockResolvedValue({
+      data: {
+        hasPassword: true,
+        remainingRecoveryCodes: 8,
+        failedAttempts: 0,
+        isLocked: false,
+        lockedUntil: null,
+        remainingLockSeconds: 0,
+      },
+    });
+    securityService.verifyPassword.mockResolvedValue({
+      data: { verified: true },
+    });
+    securityService.listAuditLogs.mockResolvedValue({ data: [] });
+    archiveService.listArchives.mockResolvedValue({
+      data: {
+        archiveDirectory: 'C:\\Users\\Test\\DeployStudioArchives',
+        configuredArchiveDirectory: '',
+        archives: [],
+      },
+    });
   });
 
   it('RiskValidationPage runs risk analysis and check-only validation', async () => {
@@ -182,15 +224,25 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
 
     await user.click(screen.getByRole('button', { name: /Run Check-Only Validation/i }));
     expect(await screen.findByText(/SF ID: 0AfVAL/i)).toBeInTheDocument();
+    // Validations never ask for a deployment password
+    expect(securityService.verifyPassword).not.toHaveBeenCalled();
+    expect(securityService.setupPassword).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: /Quick Deploy/i }));
     expect(await screen.findByText('Confirm Production Quick Deploy')).toBeInTheDocument();
     await user.type(screen.getByLabelText(/Type Prod Org to confirm/i), 'Prod Org');
-    await user.click(screen.getByRole('button', { name: /Confirm Quick Deploy/i }));
+    await user.click(
+      screen.getByRole('button', { name: /Continue to Deployment Authorization/i })
+    );
+    expect(await screen.findByText('Confirm Deployment Password')).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/^Deployment Password/i), 'MySecurePass123');
+    await user.click(screen.getByRole('button', { name: /Verify & Continue/i }));
     await waitFor(() => {
       expect(deploymentService.quickDeploy).toHaveBeenCalledWith('job-val-2', {
         confirmDeploy: true,
+        deploymentName: 'Release Core',
         confirmOrgName: 'Prod Org',
+        deploymentPassword: 'MySecurePass123',
       });
     });
   });
@@ -250,11 +302,17 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
     expect(confirmBtn).toBeEnabled();
     await user.click(confirmBtn);
 
+    expect(await screen.findByText('Confirm Deployment Password')).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/^Deployment Password/i), 'MySecurePass123');
+    await user.click(screen.getByRole('button', { name: /Verify & Continue/i }));
+
     await waitFor(() => {
       expect(deploymentService.startJob).toHaveBeenCalledWith(
         expect.objectContaining({
+          deploymentName: 'Release Core',
           checkOnly: false,
           confirmDeploy: true,
+          deploymentPassword: 'MySecurePass123',
           testLevel: 'RunLocalTests',
           confirmOrgName: 'Prod Org',
           criticalRiskOverrideReason: 'Approved emergency patch CHG-42',
@@ -316,10 +374,15 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
     expect(confirmBtn).toBeEnabled();
     await user.click(confirmBtn);
 
+    expect(await screen.findByText('Confirm Deployment Password')).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/^Deployment Password/i), 'MySecurePass123');
+    await user.click(screen.getByRole('button', { name: /Verify & Continue/i }));
+
     await waitFor(() => {
       expect(deploymentService.startJob).toHaveBeenCalledWith(
         expect.objectContaining({
           operationType: 'destructive',
+          deploymentPassword: 'MySecurePass123',
           confirmDestructiveText: 'DELETE Prod Org',
           confirmOrgName: 'Prod Org',
         })
@@ -544,6 +607,243 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
           aiProvider: 'custom',
           aiBaseUrl: 'https://gateway.example.com/v1',
           aiApiKey: 'sk-new-custom-key',
+        })
+      );
+    });
+  });
+
+  it('prompts first-time deployment password setup with 8 recovery codes and aborts on Cancel', async () => {
+    const user = userEvent.setup();
+    securityService.getStatus.mockResolvedValue({
+      data: {
+        hasPassword: false,
+        remainingRecoveryCodes: 0,
+        failedAttempts: 0,
+        isLocked: false,
+        lockedUntil: null,
+        remainingLockSeconds: 0,
+      },
+    });
+    const fakeCodes = [
+      'AAAA-BBBB-1111',
+      'CCCC-DDDD-2222',
+      'EEEE-FFFF-3333',
+      'GGGG-HHHH-4444',
+      'JJJJ-KKKK-5555',
+      'LLLL-MMMM-6666',
+      'NNNN-PPPP-7777',
+      'QQQQ-RRRR-8888',
+    ];
+    securityService.setupPassword.mockResolvedValue({
+      data: {
+        configured: true,
+        recoveryCodes: fakeCodes,
+        status: { hasPassword: true, remainingRecoveryCodes: 8, isLocked: false },
+      },
+    });
+    riskService.analyzeRisk.mockResolvedValue({
+      data: { assessmentId: 'risk-low', riskScore: 20, riskLevel: 'Low' },
+    });
+    deploymentService.startJob.mockResolvedValue({
+      data: {
+        jobId: 'job-first-dep',
+        deploymentName: 'Release Core',
+        status: 'Succeeded',
+        currentStage: 'Completed',
+        componentsDeployed: 2,
+        componentCount: 2,
+        componentsErrors: 0,
+        testsCompleted: 0,
+        testsTotal: 0,
+        testsFailed: 0,
+      },
+    });
+
+    renderWithApp(<DeploymentsPage />);
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Deployment Title/i)).toHaveValue('Release Core');
+    });
+
+    // Open confirm modal then proceed to password setup
+    await user.click(screen.getByRole('button', { name: /Deploy Package/i }));
+    await user.click(screen.getByRole('checkbox', { name: /I confirm this deployment/i }));
+    await user.type(screen.getByLabelText(/Type Prod Org to confirm Production deployment/i), 'Prod Org');
+    await user.click(screen.getByRole('button', { name: /Confirm & Deploy/i }));
+
+    expect(await screen.findByText('Set Deployment Password')).toBeInTheDocument();
+
+    // Cancel aborts deployment cleanly without calling setupPassword or startJob
+    await user.click(screen.getByRole('button', { name: /^Cancel$/i }));
+    expect(deploymentService.startJob).not.toHaveBeenCalled();
+
+    // Open again and complete setup -> 8 recovery codes shown once
+    await user.click(screen.getByRole('button', { name: /Deploy Package/i }));
+    await user.click(screen.getByRole('checkbox', { name: /I confirm this deployment/i }));
+    await user.type(screen.getByLabelText(/Type Prod Org to confirm Production deployment/i), 'Prod Org');
+    await user.click(screen.getByRole('button', { name: /Confirm & Deploy/i }));
+
+    await user.type(await screen.findByLabelText(/^Deployment Password/i), 'ValidPass#2026');
+    await user.type(screen.getByLabelText(/Confirm Deployment Password/i), 'ValidPass#2026');
+    await user.click(
+      screen.getByRole('button', { name: /Create Password & Generate Recovery Codes/i })
+    );
+
+    expect(await screen.findByText('Save Your 8 One-Time Recovery Codes')).toBeInTheDocument();
+    expect(screen.getByText('AAAA-BBBB-1111')).toBeInTheDocument();
+    expect(screen.getByText('QQQQ-RRRR-8888')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /I Saved These Codes — Continue/i }));
+    await waitFor(() => {
+      expect(deploymentService.startJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deploymentPassword: 'ValidPass#2026',
+          deploymentName: 'Release Core',
+        })
+      );
+    });
+  });
+
+  it('supports offline recovery-code password reset and DeploymentHistoryPage reset & archive restore', async () => {
+    const user = userEvent.setup();
+    const rotatedCodes = [
+      'R111-AAAA-2222',
+      'R333-BBBB-4444',
+      'R555-CCCC-6666',
+      'R777-DDDD-8888',
+      'R999-EEEE-0000',
+      'R222-FFFF-1111',
+      'R444-GGGG-3333',
+      'R666-HHHH-5555',
+    ];
+    securityService.recoverPassword.mockResolvedValue({
+      data: {
+        recovered: true,
+        recoveryCodes: rotatedCodes,
+        status: { hasPassword: true, remainingRecoveryCodes: 8, isLocked: false },
+      },
+    });
+    deploymentService.getAnalytics.mockResolvedValue({
+      data: {
+        summary: {
+          totalJobs: 1,
+          validationsTotal: 0,
+          validationsPassed: 0,
+          deploymentsTotal: 1,
+          deploymentsSucceeded: 1,
+          failedCount: 0,
+          successRate: 100,
+        },
+        trends: [],
+        targetOrgBreakdown: [],
+        frequentlyFailingComponents: [],
+      },
+    });
+    archiveService.listArchives.mockResolvedValue({
+      data: {
+        archiveDirectory: 'C:\\Users\\Test\\DeployStudioArchives',
+        configuredArchiveDirectory: '',
+        archives: [
+          {
+            archiveId: 'DeployStudio_Archive_2026-12-30_10-00-00',
+            fileName: 'DeployStudio_Archive_2026-12-30_10-00-00.zip',
+            manifestSha256: 'abc123def4567890abc123def4567890',
+            jobCount: 1,
+            backupCount: 1,
+            sizeBytes: 4096,
+            existsOnDisk: true,
+            createdAt: '2026-12-30T10:00:00.000Z',
+          },
+        ],
+      },
+    });
+    archiveService.resetHistory.mockResolvedValue({
+      data: {
+        archive: {
+          archiveId: 'DeployStudio_Archive_2026-12-30_11-00-00',
+          fileName: 'DeployStudio_Archive_2026-12-30_11-00-00.zip',
+        },
+        deletedJobs: 1,
+        deletedBackups: 1,
+        passwordCleared: true,
+      },
+    });
+    archiveService.inspectArchive.mockResolvedValue({
+      data: {
+        verified: true,
+        archive: { archiveId: 'DeployStudio_Archive_2026-12-30_10-00-00' },
+        fileName: 'DeployStudio_Archive_2026-12-30_10-00-00.zip',
+        manifestSha256: 'abc123def4567890abc123def4567890',
+        backups: [
+          {
+            folder: '2026-12-30_Billing_Release_Prod_Org_job-1',
+            jobId: 'job-1',
+            title: 'Billing Release',
+            date: '2026-12-30',
+            targetOrg: { id: 'org-prod', name: 'Prod Org', environmentType: 'Production' },
+            matchedConnectedOrg: { id: 'org-prod', name: 'Prod Org', environmentType: 'Production' },
+            targetOrgMatched: true,
+            hasRestorableBackup: true,
+            restorableComponents: [{ metadataType: 'ApexClass', fullName: 'BillingCtrl' }],
+            createdComponentsNeedingDestructiveChange: [],
+          },
+        ],
+      },
+    });
+    archiveService.restoreFromArchive.mockResolvedValue({
+      data: {
+        rollbackJob: {
+          jobId: 'job-restore-1',
+          deploymentName: 'Restore: Billing Release',
+          status: 'Succeeded',
+        },
+      },
+    });
+
+    renderWithApp(<DeploymentHistoryPage />);
+    expect(await screen.findByText(/C:\\Users\\Test\\DeployStudioArchives/i)).toBeInTheDocument();
+
+    // 1. Test Reset History modal + offline recovery code link
+    await user.click(screen.getByRole('button', { name: /Reset History/i }));
+    expect(await screen.findByText('Archive & Reset Deployment History')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Forgot password\? Recover/i }));
+
+    expect(await screen.findByText('Recover Deployment Password')).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/One-Time Recovery Code/i), 'AAAA-BBBB-1111');
+    await user.type(screen.getByLabelText(/^New Password/i), 'RecoveredPass99');
+    await user.type(screen.getByLabelText(/Confirm New Password/i), 'RecoveredPass99');
+    await user.click(
+      screen.getByRole('button', { name: /Reset Password & Issue 8 New Codes/i })
+    );
+
+    expect(await screen.findByText('R111-AAAA-2222')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /I Saved These Codes — Continue/i }));
+
+    expect(await screen.findByText('Archive & Reset Deployment History')).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/Type RESET HISTORY to confirm/i), 'RESET HISTORY');
+    await user.click(screen.getByRole('button', { name: /Archive & Reset History/i }));
+    await waitFor(() => {
+      expect(archiveService.resetHistory).toHaveBeenCalledWith({
+        password: 'RecoveredPass99',
+        confirmText: 'RESET HISTORY',
+      });
+    });
+
+    // 2. Test Restore from Archive modal + checksum verification + target org check + rollback confirmations
+    await user.click(screen.getByRole('button', { name: /^Restore$/i }));
+    expect(await screen.findByText(/Checksum Verified/i)).toBeInTheDocument();
+    expect(screen.getByText(/Matched Connected Org: Prod Org/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: /I confirm restoring this verified backup/i }));
+    await user.type(screen.getByLabelText(/Type Prod Org to confirm Production restore/i), 'Prod Org');
+    await user.click(screen.getByRole('button', { name: /Confirm Rollback Restore/i }));
+    await waitFor(() => {
+      expect(archiveService.restoreFromArchive).toHaveBeenCalledWith(
+        expect.objectContaining({
+          archiveId: 'DeployStudio_Archive_2026-12-30_10-00-00',
+          jobId: 'job-1',
+          targetOrgId: 'org-prod',
+          confirmDeploy: true,
+          confirmOrgName: 'Prod Org',
         })
       );
     });

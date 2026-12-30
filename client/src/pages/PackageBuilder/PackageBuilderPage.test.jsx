@@ -253,15 +253,25 @@ describe('PackageBuilderPage', () => {
 
     renderPackageBuilder();
 
-    // 1. Import package.xml
+    // 1. Import package.xml (requires user-typed Package Title)
     await user.click(screen.getByRole('button', { name: /Import XML/i }));
     await user.type(
       screen.getByLabelText(/package\.xml Content/i),
       '<Package><types><members>ImportedClass</members><name>ApexClass</name></types><version>62.0</version></Package>'
     );
     await user.click(screen.getByRole('button', { name: /Validate & Import/i }));
+    expect(
+      await screen.findByText(/Package title must be at least 2 characters/i)
+    ).toBeInTheDocument();
+    expect(packageService.importPackageXml).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText(/Package Title/i), 'Sprint Import');
+    await user.click(screen.getByRole('button', { name: /Validate & Import/i }));
 
     await waitFor(() => {
+      expect(packageService.importPackageXml).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Sprint Import' })
+      );
       expect(screen.getByText('Package Contents (1)')).toBeInTheDocument();
     });
 

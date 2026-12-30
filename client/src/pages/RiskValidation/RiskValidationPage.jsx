@@ -25,6 +25,7 @@ import StatusBadge from '../../components/common/StatusBadge';
 import LoadingState from '../../components/common/LoadingState';
 import EmptyState from '../../components/common/EmptyState';
 import Modal from '../../components/common/Modal';
+import DeploymentPasswordModal from '../../components/security/DeploymentPasswordModal';
 
 export default function RiskValidationPage() {
   const navigate = useNavigate();
@@ -46,6 +47,8 @@ export default function RiskValidationPage() {
 
   const [savedPackages, setSavedPackages] = useState([]);
   const [selectedSource, setSelectedSource] = useState('__DRAFT__');
+  const [validationTitle, setValidationTitle] = useState('');
+  const [validationTitleEdited, setValidationTitleEdited] = useState(false);
   const [sourceOrgId, setSourceOrgId] = useState('');
   const [targetOrgId, setTargetOrgId] = useState('');
   const [testLevel, setTestLevel] = useState('NoTestRun');
@@ -58,6 +61,9 @@ export default function RiskValidationPage() {
   const [validationJob, setValidationJob] = useState(null);
   const [quickDeployJob, setQuickDeployJob] = useState(null);
   const [quickDeployModalOpen, setQuickDeployModalOpen] = useState(false);
+  const [quickDeployTitle, setQuickDeployTitle] = useState('');
+  const [quickDeployPasswordModalOpen, setQuickDeployPasswordModalOpen] = useState(false);
+  const [pendingQuickDeployPayload, setPendingQuickDeployPayload] = useState(null);
   const [typedQdOrgName, setTypedQdOrgName] = useState('');
   const [qdOverrideReason, setQdOverrideReason] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -154,6 +160,16 @@ export default function RiskValidationPage() {
     return opts;
   }, [hasDraft, packageDraft.components.length, savedPackages]);
 
+  useEffect(() => {
+    if (validationTitleEdited) return;
+    if (usingDraft) {
+      setValidationTitle(packageDraft.name || '');
+    } else {
+      const pkg = savedPackages.find((p) => p.packageId === selectedSource);
+      setValidationTitle(pkg?.name || '');
+    }
+  }, [usingDraft, selectedSource, packageDraft.name, savedPackages, validationTitleEdited]);
+
   const orgOptions = useMemo(
     () => connectedOrgs.map((o) => ({ value: o.id, label: `${o.name} (${o.alias})` })),
     [connectedOrgs]
@@ -163,7 +179,10 @@ export default function RiskValidationPage() {
     Boolean(sourceOrgId) &&
     ((usingDraft && hasDraft) || (!usingDraft && Boolean(selectedSource)));
   const canValidate =
-    canAnalyze && Boolean(targetOrgId) && sourceOrgId !== targetOrgId;
+    canAnalyze &&
+    Boolean(targetOrgId) &&
+    sourceOrgId !== targetOrgId &&
+    validationTitle.trim().length >= 2;
 
   const buildPayloadBase = () => ({
     sourceOrgId,
@@ -214,6 +233,7 @@ export default function RiskValidationPage() {
         .filter(Boolean);
       const payload = {
         ...buildPayloadBase(),
+        deploymentName: validationTitle.trim(),
         operationType: 'validation',
         checkOnly: true,
         testLevel,
@@ -250,15 +270,20 @@ export default function RiskValidationPage() {
     try {
       const res = await deploymentService.quickDeploy(validationJob.jobId, {
         confirmDeploy: true,
+        deploymentName: quickDeployTitle.trim() || validationJob.deploymentName,
         ...extraPayload,
       });
       setQuickDeployJob(res.data);
       setQuickDeployModalOpen(false);
+      setQuickDeployPasswordModalOpen(false);
+      setPendingQuickDeployPayload(null);
       setValidationJob((prev) =>
         prev ? { ...prev, quickDeployEligible: false } : prev
       );
     } catch (err) {
-      setErrorMessage(err.message || 'Quick deploy failed to start.');
+      setErrorMessage(
+        err.response?.data?.message || err.message || 'Quick deploy failed to start.'
+      );
     } finally {
       setQuickDeploying(false);
     }
@@ -266,13 +291,33 @@ export default function RiskValidationPage() {
 
   const handleQuickDeploy = async () => {
     if (!validationJob?.jobId || !validationJob?.quickDeployEligible) return;
-    if (qdIsProd) {
-      setTypedQdOrgName('');
-      setQdOverrideReason('');
-      setQuickDeployModalOpen(true);
+    setQuickDeployTitle(
+      validationTitle.trim() || validationJob.deploymentName || ''
+    );
+    setTypedQdOrgName('');
+    setQdOverrideReason('');
+    setQuickDeployModalOpen(true);
+  };
+
+  const handleProceedQuickDeployToAuth = () => {
+    if (quickDeployTitle.trim().length < 2) {
+      setErrorMessage('Quick Deploy title must be at least 2 characters.');
       return;
     }
-    await executeQuickDeploy();
+    const extra = {
+      deploymentName: quickDeployTitle.trim(),
+      ...(qdIsProd
+        ? {
+            confirmOrgName: typedQdOrgName.trim(),
+            ...(qdIsCritical
+              ? { criticalRiskOverrideReason: qdOverrideReason.trim() }
+              : {}),
+          }
+        : {}),
+    };
+    setPendingQuickDeployPayload(extra);
+    setQuickDeployModalOpen(false);
+    setQuickDeployPasswordModalOpen(true);
   };
 
   const findingColumns = [
@@ -358,7 +403,10 @@ export default function RiskValidationPage() {
                   id="rv-package-select"
                   label="Package / Draft"
                   value={selectedSource}
-                  onChange={setSelectedSource}
+                  onChange={(val) => {
+                    setSelectedSource(val);
+                    setValidationTitleEdited(false);
+                  }}
                   placeholder={
                     inputOptions.length === 0
                       ? 'No packages or draft items'
@@ -392,6 +440,27 @@ export default function RiskValidationPage() {
 
             <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[#C3C6D7]/50 pt-4 md:grid-cols-12 md:items-end">
               <div className="md:col-span-3">
+                <label
+                  htmlFor="rv-validation-title"
+                  className="mb-1.5 block text-xs font-semibold text-[#434655]"
+                >
+                  Validation Title <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="rv-validation-title"
+                  type="text"
+                  required
+                  value={validationTitle}
+                  onChange={(e) => {
+                    setValidationTitle(e.target.value);
+                    setValidationTitleEdited(true);
+                  }}
+                  placeholder="Enter validation title"
+                  className="h-9.5 w-full rounded-[10px] border border-[#C3C6D7]/80 bg-white/90 px-3 text-xs text-[#191B23] focus:border-[#004AC6] focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none"
+                />
+              </div>
+
+              <div className="md:col-span-2">
                 <FilterDropdown
                   id="rv-test-level"
                   label="Salesforce Test Level"
@@ -406,7 +475,7 @@ export default function RiskValidationPage() {
                 />
               </div>
 
-              <div className="md:col-span-4">
+              <div className="md:col-span-3">
                 <label
                   htmlFor="rv-run-tests"
                   className="mb-1.5 block text-xs font-semibold text-[#434655]"
@@ -424,7 +493,7 @@ export default function RiskValidationPage() {
                 />
               </div>
 
-              <div className="flex flex-wrap gap-2.5 md:col-span-5 md:justify-end">
+              <div className="flex flex-wrap gap-2.5 md:col-span-4 md:justify-end">
                 <button
                   type="button"
                   onClick={handleRunRisk}
@@ -659,7 +728,7 @@ export default function RiskValidationPage() {
       <Modal
         isOpen={quickDeployModalOpen}
         onClose={() => setQuickDeployModalOpen(false)}
-        title="Confirm Production Quick Deploy"
+        title={qdIsProd ? 'Confirm Production Quick Deploy' : 'Confirm Quick Deploy'}
         size="md"
         footer={
           <>
@@ -674,29 +743,41 @@ export default function RiskValidationPage() {
               type="button"
               disabled={
                 quickDeploying ||
-                typedQdOrgName.trim() !== (qdTargetOrg?.name || '') ||
+                quickDeployTitle.trim().length < 2 ||
+                (qdIsProd && typedQdOrgName.trim() !== (qdTargetOrg?.name || '')) ||
                 (qdIsCritical && qdOverrideReason.trim().length < 5)
               }
-              onClick={() =>
-                executeQuickDeploy({
-                  confirmOrgName: typedQdOrgName.trim(),
-                  ...(qdIsCritical
-                    ? { criticalRiskOverrideReason: qdOverrideReason.trim() }
-                    : {}),
-                })
-              }
+              onClick={handleProceedQuickDeployToAuth}
               className="stitch-btn-primary"
             >
-              {quickDeploying ? 'Quick Deploying...' : 'Confirm Quick Deploy'}
+              {quickDeploying ? 'Quick Deploying...' : 'Continue to Deployment Authorization'}
             </button>
           </>
         }
       >
         <div className="space-y-3 text-xs text-slate-700">
           <p>
-            Confirm Quick Deploy into Production organization{' '}
+            Confirm Quick Deploy into{' '}
+            {qdIsProd ? 'Production organization ' : 'organization '}
             <strong className="text-slate-900">{qdTargetOrg?.name}</strong>.
           </p>
+          <div>
+            <label
+              htmlFor="rv-qd-title"
+              className="mb-1 block font-semibold text-slate-900"
+            >
+              Deployment Title <span className="text-red-500">*</span>
+            </label>
+            <input
+              id="rv-qd-title"
+              type="text"
+              required
+              value={quickDeployTitle}
+              onChange={(e) => setQuickDeployTitle(e.target.value)}
+              placeholder="Enter quick deploy title"
+              className="h-9 w-full rounded border border-[#E2E8F0] bg-white px-3 text-xs text-slate-900"
+            />
+          </div>
           {qdIsCritical && (
             <div>
               <label
@@ -714,24 +795,41 @@ export default function RiskValidationPage() {
               />
             </div>
           )}
-          <div>
-            <label
-              htmlFor="rv-qd-confirm-org"
-              className="mb-1 block font-semibold text-slate-900"
-            >
-              Type <code className="rounded bg-slate-100 px-1 font-mono">{qdTargetOrg?.name}</code> to confirm:
-            </label>
-            <input
-              id="rv-qd-confirm-org"
-              type="text"
-              value={typedQdOrgName}
-              onChange={(e) => setTypedQdOrgName(e.target.value)}
-              placeholder={qdTargetOrg?.name}
-              className="h-9 w-full rounded border border-amber-300 bg-white px-3 text-xs text-slate-900"
-            />
-          </div>
+          {qdIsProd && (
+            <div>
+              <label
+                htmlFor="rv-qd-confirm-org"
+                className="mb-1 block font-semibold text-slate-900"
+              >
+                Type <code className="rounded bg-slate-100 px-1 font-mono">{qdTargetOrg?.name}</code> to confirm:
+              </label>
+              <input
+                id="rv-qd-confirm-org"
+                type="text"
+                value={typedQdOrgName}
+                onChange={(e) => setTypedQdOrgName(e.target.value)}
+                placeholder={qdTargetOrg?.name}
+                className="h-9 w-full rounded border border-amber-300 bg-white px-3 text-xs text-slate-900"
+              />
+            </div>
+          )}
         </div>
       </Modal>
+
+      <DeploymentPasswordModal
+        isOpen={quickDeployPasswordModalOpen}
+        onClose={() => {
+          setQuickDeployPasswordModalOpen(false);
+          setPendingQuickDeployPayload(null);
+        }}
+        actionLabel={quickDeployTitle.trim() || 'Quick Deploy'}
+        onAuthorized={(pwd) =>
+          executeQuickDeploy({
+            ...(pendingQuickDeployPayload || {}),
+            deploymentPassword: pwd,
+          })
+        }
+      />
     </div>
   );
 }

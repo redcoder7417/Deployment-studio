@@ -8,6 +8,7 @@ export default function ImportPackageXmlModal({
   onClose,
   onImported,
 }) {
+  const [packageTitle, setPackageTitle] = useState('');
   const [xmlText, setXmlText] = useState('');
   const [error, setError] = useState('');
   const [isImporting, setIsImporting] = useState(false);
@@ -26,6 +27,11 @@ export default function ImportPackageXmlModal({
     e.preventDefault();
     setError('');
 
+    if (!packageTitle.trim() || packageTitle.trim().length < 2) {
+      setError('Package title must be at least 2 characters.');
+      return;
+    }
+
     if (!xmlText.trim()) {
       setError('Paste package.xml content or upload a .xml file.');
       return;
@@ -34,10 +40,12 @@ export default function ImportPackageXmlModal({
     setIsImporting(true);
     try {
       const res = await packageService.importPackageXml({
+        name: packageTitle.trim(),
         xml: xmlText,
         save: false,
       });
       onImported(res.data);
+      setPackageTitle('');
       setXmlText('');
       onClose();
     } catch (err) {
@@ -75,7 +83,7 @@ export default function ImportPackageXmlModal({
         </>
       }
     >
-      <form id="import-package-form" onSubmit={handleSubmit} className="space-y-3.5">
+      <form id="import-package-form" noValidate onSubmit={handleSubmit} className="space-y-3.5">
         {error && (
           <div
             role="alert"
@@ -84,6 +92,24 @@ export default function ImportPackageXmlModal({
             {error}
           </div>
         )}
+
+        <div>
+          <label
+            htmlFor="import-pkg-title"
+            className="mb-1 block text-xs font-medium text-slate-700"
+          >
+            Package Title <span className="text-red-500">*</span>
+          </label>
+          <input
+            id="import-pkg-title"
+            type="text"
+            required
+            value={packageTitle}
+            onChange={(e) => setPackageTitle(e.target.value)}
+            placeholder="e.g. Q4 Billing Release Package"
+            className="h-9 w-full rounded border border-[#E2E8F0] bg-white px-3 text-xs text-slate-800 focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] focus:outline-none"
+          />
+        </div>
 
         <div className="flex items-center justify-between rounded border border-dashed border-[#E2E8F0] bg-slate-50 px-3.5 py-2.5">
           <span className="text-xs text-slate-600">
