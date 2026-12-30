@@ -11,7 +11,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
-import { isCancelledError } from '../../services/api';
 import aiService from '../../services/aiService';
 import { getRouteMeta } from '../../utils/navigation';
 import FormattedAiMessage from '../common/FormattedAiMessage';
@@ -34,10 +33,7 @@ export default function AiAgentSidebar() {
     setAiAgentOpen,
     toggleAiAgent,
     aiAgentRequest,
-    runTrackedOperation,
   } = useAppContext();
-
-  const executeTracked = runTrackedOperation || (async (_meta, task) => task({}));
 
   const routeMeta = getRouteMeta(pathname);
   const connectedCount = useMemo(
@@ -88,13 +84,7 @@ export default function AiAgentSidebar() {
         packageDraft,
         jobId: explicitJobId || null,
       };
-      const res = await executeTracked(
-        {
-          title: 'Deploy Studio AI Agent',
-          stage: 'Inspecting workspace context and generating response...',
-        },
-        () => aiService.askAgent(payload)
-      );
+      const res = await aiService.askAgent(payload);
 
       const data = res.data || {};
       if (data.llm) {
@@ -112,11 +102,7 @@ export default function AiAgentSidebar() {
         },
       ]);
     } catch (err) {
-      if (isCancelledError(err)) {
-        setErrorMessage('AI Agent request terminated by user.');
-      } else {
-        setErrorMessage(err.message || 'AI Agent could not process your request.');
-      }
+      setErrorMessage(err.message || 'AI Agent could not process your request.');
     } finally {
       setLoading(false);
     }

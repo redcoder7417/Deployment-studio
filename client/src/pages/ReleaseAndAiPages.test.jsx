@@ -525,12 +525,13 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
     await user.click(screen.getByRole('button', { name: 'Toggle AI Agent sidebar' }));
     expect(screen.getByText('Workspace AI Agent')).toBeInTheDocument();
 
-    // Ask the agent a question from Settings tab
+    // Ask the agent a question from Settings tab (should NOT open progress popup modal)
     await user.type(
       screen.getByLabelText('Ask Workspace AI Agent'),
       'What orgs are connected?'
     );
     await user.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(screen.queryByRole('button', { name: /Terminate Process/i })).not.toBeInTheDocument();
 
     await waitFor(() => {
       expect(aiService.askAgent).toHaveBeenCalledWith(
