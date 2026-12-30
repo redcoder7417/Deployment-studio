@@ -22,7 +22,6 @@ Repository: [github.com/redcoder7417/Deployment-studio](https://github.com/redco
 
 Download the latest Windows installer or portable executable from the [GitHub Releases](https://github.com/redcoder7417/Deployment-studio/releases) page:
 - `Deploy Studio Setup <version>.exe` — Standard Windows NSIS installer (Desktop & Start Menu shortcuts)
-- `Deploy-Studio-<version>-Portable-x64.exe` — Standalone portable executable (no installation required)
 
 No Node.js installation or manual `.env` configuration is needed when running the desktop release build.
 
