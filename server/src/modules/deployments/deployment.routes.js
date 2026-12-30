@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   cancelDeploymentHandler,
   checkValidationStatusHandler,
+  detectTestClassesHandler,
   getAnalyticsHandler,
   getBackupInfoHandler,
   getDeploymentHandler,
@@ -16,6 +17,7 @@ import {
 const router = Router();
 
 router.get('/analytics', getAnalyticsHandler);
+router.post('/detect-tests', detectTestClassesHandler);
 router.post('/validation-status', checkValidationStatusHandler);
 router.post('/destructive-preview', previewDestructiveHandler);
 router.post('/', startDeploymentHandler);

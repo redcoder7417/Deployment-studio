@@ -11,6 +11,16 @@ import {
   startValidationOrDeployment,
   syncDeploymentJobStatus,
 } from './deployment.service.js';
+import { detectPackageTestClasses } from './testDetection.service.js';
+
+export async function detectTestClassesHandler(req, res, next) {
+  try {
+    const data = await detectPackageTestClasses(req.body || {});
+    res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+}
 
 export async function checkValidationStatusHandler(req, res, next) {
   try {

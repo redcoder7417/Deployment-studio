@@ -3,6 +3,14 @@ import api from './api';
 const DEPLOY_TIMEOUT = 300000;
 
 const deploymentService = {
+  async detectTestClasses(payload, options = {}) {
+    const response = await api.post('/deployments/detect-tests', payload, {
+      timeout: DEPLOY_TIMEOUT,
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    return response.data;
+  },
+
   async checkValidationStatus(payload) {
     const response = await api.post('/deployments/validation-status', payload);
     return response.data;

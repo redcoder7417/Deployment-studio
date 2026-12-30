@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   ExternalLink,
+  FlaskConical,
   Rocket,
   ShieldAlert,
   ShieldCheck,
@@ -26,6 +27,7 @@ import LoadingState from '../../components/common/LoadingState';
 import EmptyState from '../../components/common/EmptyState';
 import Modal from '../../components/common/Modal';
 import DeploymentPasswordModal from '../../components/security/DeploymentPasswordModal';
+import ApexTestDetectorBar from '../../components/deployments/ApexTestDetectorBar';
 
 export default function RiskValidationPage() {
   const navigate = useNavigate();
@@ -53,6 +55,8 @@ export default function RiskValidationPage() {
   const [targetOrgId, setTargetOrgId] = useState('');
   const [testLevel, setTestLevel] = useState('NoTestRun');
   const [runTestsInput, setRunTestsInput] = useState('');
+  const [testDetection, setTestDetection] = useState(null);
+  const [detectingTests, setDetectingTests] = useState(false);
 
   const [riskLoading, setRiskLoading] = useState(false);
   const [assessment, setAssessment] = useState(null);
@@ -196,6 +200,43 @@ export default function RiskValidationPage() {
         }
       : { packageId: selectedSource }),
   });
+
+  const hasApexInSelection = useMemo(() => {
+    if (usingDraft) {
+      return packageDraft.components.some(
+        (c) => c.metadataType === 'ApexClass' || c.metadataType === 'ApexTrigger'
+      );
+    }
+    const pkg = savedPackages.find((p) => p.packageId === selectedSource);
+    return Boolean(pkg?.componentCount > 0);
+  }, [usingDraft, packageDraft.components, savedPackages, selectedSource]);
+
+  useEffect(() => {
+    setTestDetection(null);
+  }, [selectedSource, sourceOrgId, targetOrgId]);
+
+  const handleAutoDetectTests = async () => {
+    if (!canAnalyze || typeof deploymentService.detectTestClasses !== 'function') return;
+    setDetectingTests(true);
+    setErrorMessage('');
+    try {
+      const res = await deploymentService.detectTestClasses(buildPayloadBase());
+      const data = res?.data || null;
+      setTestDetection(data);
+      if (data?.allPresentCommaSeparated) {
+        setTestLevel('RunSpecifiedTests');
+        setRunTestsInput(data.allPresentCommaSeparated);
+      }
+    } catch (err) {
+      setErrorMessage(
+        err.response?.data?.message ||
+          err.message ||
+          'Failed to auto-detect Apex test classes.'
+      );
+    } finally {
+      setDetectingTests(false);
+    }
+  };
 
   const handleRunRisk = async () => {
     if (!canAnalyze) return;
@@ -442,7 +483,7 @@ export default function RiskValidationPage() {
               <div className="md:col-span-3">
                 <label
                   htmlFor="rv-validation-title"
-                  className="mb-1.5 block text-xs font-semibold text-[#434655]"
+                  className="mb-1 block text-[12px] font-semibold uppercase tracking-wider text-[#434655]"
                 >
                   Validation Title <span className="text-red-500">*</span>
                 </label>
@@ -456,7 +497,7 @@ export default function RiskValidationPage() {
                     setValidationTitleEdited(true);
                   }}
                   placeholder="Enter validation title"
-                  className="h-9.5 w-full rounded-[10px] border border-[#C3C6D7]/80 bg-white/90 px-3 text-xs text-[#191B23] focus:border-[#004AC6] focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none"
+                  className="h-11 w-full rounded-[12px] border border-[#C3C6D7]/70 bg-[#F3F3FE]/85 px-3.5 text-sm text-[#191B23] focus:border-[#004AC6] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none"
                 />
               </div>
 
@@ -476,12 +517,23 @@ export default function RiskValidationPage() {
               </div>
 
               <div className="md:col-span-3">
-                <label
-                  htmlFor="rv-run-tests"
-                  className="mb-1.5 block text-xs font-semibold text-[#434655]"
-                >
-                  Specified Test Classes (comma-separated)
-                </label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="rv-run-tests"
+                    className="text-[12px] font-semibold uppercase tracking-wider text-[#434655]"
+                  >
+                    Specified Test Classes
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleAutoDetectTests}
+                    disabled={!canAnalyze || detectingTests}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#004AC6] hover:underline disabled:opacity-45"
+                  >
+                    <FlaskConical className="h-3 w-3" aria-hidden="true" />
+                    {detectingTests ? 'Detecting...' : 'Auto-Detect'}
+                  </button>
+                </div>
                 <input
                   id="rv-run-tests"
                   type="text"
@@ -489,7 +541,7 @@ export default function RiskValidationPage() {
                   onChange={(e) => setRunTestsInput(e.target.value)}
                   disabled={testLevel !== 'RunSpecifiedTests'}
                   placeholder="OrderControllerTest, BillingServiceTest"
-                  className="h-9.5 w-full rounded-[10px] border border-[#C3C6D7]/80 bg-white/90 px-3 text-xs text-[#191B23] focus:border-[#004AC6] focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none disabled:bg-[#F3F3FE]"
+                  className="h-11 w-full rounded-[12px] border border-[#C3C6D7]/70 bg-[#F3F3FE]/85 px-3.5 text-xs text-[#191B23] focus:border-[#004AC6] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none disabled:bg-[#EDEDF9] disabled:text-[#737686]"
                 />
               </div>
 
@@ -515,6 +567,21 @@ export default function RiskValidationPage() {
                 </button>
               </div>
             </div>
+
+            <ApexTestDetectorBar
+              detection={testDetection}
+              detecting={detectingTests}
+              runTestsInput={runTestsInput}
+              canDetect={canAnalyze}
+              hasApexInDraft={hasApexInSelection}
+              onDetect={handleAutoDetectTests}
+              onApplyCommaList={(csv) => {
+                setRunTestsInput(csv);
+                if (csv && testLevel !== 'RunSpecifiedTests') {
+                  setTestLevel('RunSpecifiedTests');
+                }
+              }}
+            />
 
             {sourceOrgId && targetOrgId && sourceOrgId === targetOrgId && (
               <p className="mt-2 text-xs font-medium text-amber-700">

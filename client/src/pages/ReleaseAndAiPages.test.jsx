@@ -31,6 +31,7 @@ vi.mock('../services/riskService', () => ({
 }));
 vi.mock('../services/deploymentService', () => ({
   default: {
+    detectTestClasses: vi.fn(),
     checkValidationStatus: vi.fn(),
     startJob: vi.fn(),
     listJobs: vi.fn(),
@@ -171,6 +172,28 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
           deploymentName: 'Release Core (Validation)',
           completedAt: '2026-12-30T10:00:00.000Z',
         },
+      },
+    });
+    deploymentService.detectTestClasses.mockResolvedValue({
+      data: {
+        hasApexInPackage: true,
+        packagedApexCount: 2,
+        suggestedTestLevel: 'RunSpecifiedTests',
+        allPresentCount: 3,
+        matchedCount: 2,
+        allPresentCommaSeparated: 'OrderControllerTest, BillingUnitSuite, UnrelatedTest',
+        matchedCommaSeparated: 'OrderControllerTest, BillingUnitSuite',
+        allPresentTestClasses: [
+          { name: 'OrderControllerTest', matched: true, inPackage: true, reasons: ['Included in Package'] },
+          { name: 'BillingUnitSuite', matched: true, inPackage: false, reasons: ['References OrderController'] },
+          { name: 'UnrelatedTest', matched: false, inPackage: false, reasons: ['Present @isTest class in org'] },
+        ],
+        matchedTestClasses: [
+          { name: 'OrderControllerTest', matched: true },
+          { name: 'BillingUnitSuite', matched: true },
+        ],
+        missingSourceTests: [],
+        warnings: [],
       },
     });
   });
@@ -878,5 +901,30 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
       await screen.findByText(/Deployments can only be processed for validated packages/i)
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Deploy Package/i })).toBeDisabled();
+  });
+
+  it('RiskValidationPage auto-detects Apex test classes in comma-separated format and selects RunSpecifiedTests', async () => {
+    const user = userEvent.setup();
+    renderWithApp(<RiskValidationPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Release Core \(v1 • 2 items\)/i)).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /^Auto-Detect$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Salesforce Test Level')).toHaveValue('RunSpecifiedTests');
+      expect(screen.getByLabelText('Specified Test Classes')).toHaveValue(
+        'OrderControllerTest, BillingUnitSuite, UnrelatedTest'
+      );
+    });
+
+    expect(screen.getByText(/Detected Test Classes \(3\)/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Use Matched Only \(2\)/i }));
+    expect(screen.getByLabelText('Specified Test Classes')).toHaveValue(
+      'OrderControllerTest, BillingUnitSuite'
+    );
   });
 });

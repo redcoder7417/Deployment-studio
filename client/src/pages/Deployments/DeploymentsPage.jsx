@@ -6,6 +6,7 @@ import {
   Building2,
   CheckCircle2,
   ExternalLink,
+  FlaskConical,
   Rocket,
   Trash2,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import StatusBadge from '../../components/common/StatusBadge';
 import EmptyState from '../../components/common/EmptyState';
 import Modal from '../../components/common/Modal';
 import DeploymentPasswordModal from '../../components/security/DeploymentPasswordModal';
+import ApexTestDetectorBar from '../../components/deployments/ApexTestDetectorBar';
 
 export default function DeploymentsPage() {
   const navigate = useNavigate();
@@ -52,6 +54,8 @@ export default function DeploymentsPage() {
   const [testLevel, setTestLevel] = useState('NoTestRun');
   const [testLevelTouched, setTestLevelTouched] = useState(false);
   const [runTestsInput, setRunTestsInput] = useState('');
+  const [testDetection, setTestDetection] = useState(null);
+  const [detectingTests, setDetectingTests] = useState(false);
   const [rollbackOnError, setRollbackOnError] = useState(true);
   const [ignoreWarnings, setIgnoreWarnings] = useState(false);
 
@@ -308,6 +312,49 @@ export default function DeploymentsPage() {
       setErrorMessage(err.message || 'Failed to generate destructive changes preview.');
     } finally {
       setPreviewLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setTestDetection(null);
+  }, [selectedSource, sourceOrgId, targetOrgId, deployMode]);
+
+  const handleAutoDetectTests = async () => {
+    if (typeof deploymentService.detectTestClasses !== 'function') return;
+    setDetectingTests(true);
+    setErrorMessage('');
+    try {
+      const payload =
+        deployMode === 'destructive'
+          ? { targetOrgId, components: parsedDestructiveComponents }
+          : {
+              sourceOrgId,
+              targetOrgId,
+              ...(usingDraft
+                ? {
+                    components: packageDraft.components.map((c) => ({
+                      metadataType: c.metadataType,
+                      fullName: c.fullName,
+                    })),
+                  }
+                : { packageId: selectedSource }),
+            };
+      const res = await deploymentService.detectTestClasses(payload);
+      const data = res?.data || null;
+      setTestDetection(data);
+      if (data?.allPresentCommaSeparated) {
+        setTestLevelTouched(true);
+        setTestLevel('RunSpecifiedTests');
+        setRunTestsInput(data.allPresentCommaSeparated);
+      }
+    } catch (err) {
+      setErrorMessage(
+        err.response?.data?.message ||
+          err.message ||
+          'Failed to auto-detect Apex test classes.'
+      );
+    } finally {
+      setDetectingTests(false);
     }
   };
 
@@ -711,12 +758,28 @@ export default function DeploymentsPage() {
               </div>
 
               <div className="md:col-span-3">
-                <label
-                  htmlFor="dep-exec-tests"
-                  className="mb-1 block text-xs font-medium text-slate-600"
-                >
-                  Specified Tests
-                </label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="dep-exec-tests"
+                    className="text-xs font-medium text-slate-600"
+                  >
+                    Specified Tests
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleAutoDetectTests}
+                    disabled={
+                      detectingTests ||
+                      (!targetOrgId && !sourceOrgId) ||
+                      (deployMode === 'standard' && !usingDraft && !selectedSource) ||
+                      (deployMode === 'standard' && usingDraft && !hasDraft)
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#004AC6] hover:underline disabled:opacity-45"
+                  >
+                    <FlaskConical className="h-3 w-3" aria-hidden="true" />
+                    {detectingTests ? 'Detecting...' : 'Auto-Detect'}
+                  </button>
+                </div>
                 <input
                   id="dep-exec-tests"
                   type="text"
@@ -753,6 +816,31 @@ export default function DeploymentsPage() {
                 </button>
               </div>
             </div>
+
+            <ApexTestDetectorBar
+              detection={testDetection}
+              detecting={detectingTests}
+              runTestsInput={runTestsInput}
+              canDetect={Boolean(targetOrgId || sourceOrgId)}
+              hasApexInDraft={
+                deployMode === 'standard' &&
+                ((usingDraft &&
+                  packageDraft.components.some(
+                    (c) =>
+                      c.metadataType === 'ApexClass' ||
+                      c.metadataType === 'ApexTrigger'
+                  )) ||
+                  (!usingDraft && Boolean(selectedSource)))
+              }
+              onDetect={handleAutoDetectTests}
+              onApplyCommaList={(csv) => {
+                setRunTestsInput(csv);
+                if (csv && testLevel !== 'RunSpecifiedTests') {
+                  setTestLevelTouched(true);
+                  setTestLevel('RunSpecifiedTests');
+                }
+              }}
+            />
 
             <div className="mt-3 flex flex-wrap items-center gap-5 border-t border-[#E2E8F0] pt-2.5 text-xs text-slate-600">
               <label className="inline-flex cursor-pointer items-center gap-2">
