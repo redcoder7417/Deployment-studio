@@ -79,9 +79,32 @@ async function seedOrgs() {
   return { src, tgt };
 }
 
+async function createValidZipBase64({
+  apiVersion = '64.0',
+  types = [{ name: 'ApexClass', members: ['Foo'] }],
+  files = { 'classes/Foo.cls': 'public class Foo {}' },
+} = {}) {
+  const zip = new JSZip();
+  const typesXml = types
+    .map(
+      (t) =>
+        `<types>${t.members.map((m) => `<members>${m}</members>`).join('')}<name>${t.name}</name></types>`
+    )
+    .join('');
+  zip.file(
+    'package.xml',
+    `<?xml version="1.0" encoding="UTF-8"?><Package xmlns="http://soap.sforce.com/2006/04/metadata">${typesXml}<version>${apiVersion}</version></Package>`
+  );
+  for (const [fn, content] of Object.entries(files)) {
+    zip.file(fn, content);
+  }
+  return zip.generateAsync({ type: 'base64' });
+}
+
 test('Phase 1.3: Poll timeout marks job Unknown (not Failed), syncDeploymentJobStatus uses job apiVersion, and startup resumes Running jobs', async () => {
   await withTempDeployEnv(async () => {
     const { src, tgt } = await seedOrgs();
+    const validZip = await createValidZipBase64({ apiVersion: '61.0' });
 
     // 1. Poll timeout results in Unknown
     const timedOutJob = await startValidationOrDeployment(
@@ -91,7 +114,7 @@ test('Phase 1.3: Poll timeout marks job Unknown (not Failed), syncDeploymentJobS
         operationType: 'validation',
         checkOnly: true,
         apiVersion: '61.0',
-        zipFileBase64: 'UEsDBAoAAAAA',
+        zipFileBase64: validZip,
         waitForCompletion: true,
       },
       {
@@ -300,6 +323,7 @@ test('Phase 1.4: Cancel during startDeploy calls cancelDeploy once async ID arri
 
     let cancelDeployCalls = 0;
     let pollStep = 0;
+    const cancelTestZip = await createValidZipBase64({ apiVersion: '64.0' });
 
     const initialJob = await startValidationOrDeployment(
       {
@@ -308,7 +332,8 @@ test('Phase 1.4: Cancel during startDeploy calls cancelDeploy once async ID arri
         operationType: 'deployment',
         checkOnly: false,
         confirmDeploy: true,
-        zipFileBase64: 'UEsDBAoAAAAA',
+        skipBackup: true,
+        zipFileBase64: cancelTestZip,
         waitForCompletion: false,
       },
       {
@@ -1199,5 +1224,535 @@ test('Phase 4.4: Production guardrails require org name confirmation, default to
           e.message.includes('CHG-9001')
       )
     );
+  });
+});
+
+test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, content-hash Prod validation, client ZIP inspection, and Unknown status on temporary poll errors', async () => {
+  await withTempDeployEnv(async () => {
+    const { src, tgt } = await seedOrgs();
+    const prod = await createOrganizationRecord({
+      name: 'Strict Prod Org',
+      alias: 'strict-prod',
+      environmentType: 'Production',
+      connectionMethod: 'Access Token',
+      instanceUrl: 'https://strictprod.my.salesforce.com',
+      organizationId: '00D000000000199',
+      username: 'strictprod@example.com',
+      connectionStatus: 'Connected',
+      encryptedAccessToken: encryptSecret('tok-strict-prod'),
+    });
+
+    await updateWorkspaceSettings({
+      requireValidationBeforeProd: true,
+      defaultTestLevel: 'RunLocalTests',
+      rollbackOnError: true,
+    });
+
+    // --- Fix 1: Child components under parent CustomObject verified in XML, not only fileProperties type ---
+    const accountObjectXml = `<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+  <fields><fullName>Customer_Tier__c</fullName><type>Text</type></fields>
+  <validationRules><fullName>Require_Industry</fullName><active>true</active></validationRules>
+</CustomObject>`;
+
+    // Reported only under parent CustomObject fileProperties, yet XML contains both children
+    const childOk = verifyRetrievedPackageCompleteness({
+      requestedComponents: [
+        { metadataType: 'CustomField', fullName: 'Account.Customer_Tier__c' },
+        { metadataType: 'ValidationRule', fullName: 'Account.Require_Industry' },
+      ],
+      retrieved: {
+        fileProperties: [
+          { type: 'CustomObject', fullName: 'Account', fileName: 'objects/Account.object' },
+        ],
+        files: [
+          { fileName: 'package.xml', content: '<Package/>' },
+          { fileName: 'objects/Account.object', content: accountObjectXml },
+        ],
+        messages: [],
+      },
+    });
+    assert.equal(childOk.complete, true);
+    assert.equal(childOk.missingComponents.length, 0);
+
+    // Parent XML parsed without requested child -> flagged missing EVEN IF fileProperties claimed it
+    const childMissing = verifyRetrievedPackageCompleteness({
+      requestedComponents: [
+        { metadataType: 'CustomField', fullName: 'Account.Nonexistent_Field__c' },
+      ],
+      retrieved: {
+        fileProperties: [
+          { type: 'CustomField', fullName: 'Account.Nonexistent_Field__c' },
+        ],
+        files: [{ fileName: 'objects/Account.object', content: accountObjectXml }],
+        messages: [],
+      },
+    });
+    assert.equal(childMissing.complete, false);
+    assert.deepEqual(childMissing.missingComponents, [
+      { metadataType: 'CustomField', fullName: 'Account.Nonexistent_Field__c' },
+    ]);
+
+    // --- Fix 2: Backup records existing vs new child components & stops deployment if backup fails ---
+    let startDeployCalledOnBackupFail = false;
+    const failedBackupJob = await startValidationOrDeployment(
+      {
+        sourceOrgId: src.id,
+        targetOrgId: tgt.id,
+        operationType: 'deployment',
+        checkOnly: false,
+        confirmDeploy: true,
+        components: [{ metadataType: 'CustomField', fullName: 'Account.Customer_Tier__c' }],
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (orgId, fn) =>
+          fn({
+            instanceUrl:
+              orgId === src.id
+                ? 'https://src.my.salesforce.com'
+                : 'https://tgt.my.salesforce.com',
+            accessToken: 'tok',
+          }),
+        retrieveZipFn: async ({ instanceUrl }) => {
+          if (instanceUrl === 'https://tgt.my.salesforce.com') {
+            const err = new Error('Target retrieve exploded');
+            err.code = 'SF_RETRIEVE_FAILED';
+            throw err;
+          }
+          return {
+            zipFileBase64: 'SRC_OK',
+            fileProperties: [{ type: 'CustomObject', fullName: 'Account' }],
+            files: [{ fileName: 'objects/Account.object', content: accountObjectXml }],
+            messages: [],
+            totalBytes: 200,
+          };
+        },
+        startDeployFn: async () => {
+          startDeployCalledOnBackupFail = true;
+          return { asyncProcessId: '0AfSHOULDNOTSTART' };
+        },
+      }
+    );
+    assert.equal(startDeployCalledOnBackupFail, false);
+    assert.equal(failedBackupJob.status, 'Failed');
+    assert.match(failedBackupJob.errorMessage, /backup retrieval failed/i);
+
+    // Partial target backup classifies CustomField present in target Account.object XML as existing and missing field as new
+    const childBackupDeploy = await startValidationOrDeployment(
+      {
+        sourceOrgId: src.id,
+        targetOrgId: tgt.id,
+        operationType: 'deployment',
+        checkOnly: false,
+        confirmDeploy: true,
+        components: [
+          { metadataType: 'CustomField', fullName: 'Account.Customer_Tier__c' },
+          { metadataType: 'CustomField', fullName: 'Account.New_Field__c' },
+        ],
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (orgId, fn) =>
+          fn({
+            instanceUrl:
+              orgId === src.id
+                ? 'https://src.my.salesforce.com'
+                : 'https://tgt.my.salesforce.com',
+            accessToken: 'tok',
+          }),
+        retrieveZipFn: async ({ instanceUrl }) => {
+          if (instanceUrl.includes('src.my.salesforce.com')) {
+            return {
+              zipFileBase64: 'SRC_BOTH_FIELDS',
+              fileProperties: [{ type: 'CustomObject', fullName: 'Account' }],
+              files: [
+                {
+                  fileName: 'objects/Account.object',
+                  content: `<CustomObject><fields><fullName>Customer_Tier__c</fullName></fields><fields><fullName>New_Field__c</fullName></fields></CustomObject>`,
+                },
+              ],
+              messages: [],
+              totalBytes: 300,
+            };
+          }
+          return {
+            zipFileBase64: 'TGT_ONLY_TIER',
+            fileProperties: [{ type: 'CustomObject', fullName: 'Account' }],
+            files: [{ fileName: 'objects/Account.object', content: accountObjectXml }],
+            messages: [
+              {
+                fileName: 'package.xml',
+                problem: "Entity of type 'CustomField' named 'Account.New_Field__c' cannot be found",
+              },
+            ],
+            totalBytes: 200,
+          };
+        },
+        startDeployFn: async () => ({ asyncProcessId: '0AfCHILDBK', done: false }),
+        checkDeployStatusFn: async () => ({
+          id: '0AfCHILDBK',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 2,
+          numberComponentErrors: 0,
+          numberTestsTotal: 0,
+          numberTestsCompleted: 0,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+    assert.equal(childBackupDeploy.status, 'Succeeded');
+    const childBackupInfo = await getDeploymentBackupInfo(childBackupDeploy.jobId);
+    assert.deepEqual(childBackupInfo.restorableComponents, [
+      { metadataType: 'CustomField', fullName: 'Account.Customer_Tier__c' },
+    ]);
+    assert.deepEqual(childBackupInfo.createdComponentsNeedingDestructiveChange, [
+      { metadataType: 'CustomField', fullName: 'Account.New_Field__c' },
+    ]);
+
+    // --- Fix 3: Production validation must match on file contents, not just component names & API version ---
+    const valComponents = [{ metadataType: 'ApexClass', fullName: 'ContentCheckedSvc' }];
+    const valV1 = await startValidationOrDeployment(
+      {
+        sourceOrgId: src.id,
+        targetOrgId: prod.id,
+        operationType: 'validation',
+        checkOnly: true,
+        apiVersion: '65.0',
+        testLevel: 'RunLocalTests',
+        components: valComponents,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://strictprod.my.salesforce.com', accessToken: 'tok' }),
+        retrieveZipFn: async () => ({
+          zipFileBase64: 'ZIP_V1',
+          fileProperties: [{ type: 'ApexClass', fullName: 'ContentCheckedSvc' }],
+          files: [
+            {
+              fileName: 'classes/ContentCheckedSvc.cls',
+              content: 'public class ContentCheckedSvc { public static Integer ver() { return 1; } }',
+            },
+          ],
+          messages: [],
+          totalBytes: 120,
+        }),
+        startDeployFn: async () => ({ asyncProcessId: '0AfVALCONTENT1', done: false }),
+        checkDeployStatusFn: async () => ({
+          id: '0AfVALCONTENT1',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 1,
+          numberComponentErrors: 0,
+          numberTestsTotal: 1,
+          numberTestsCompleted: 1,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+    assert.equal(valV1.status, 'Succeeded');
+    assert.ok(valV1.contentHash);
+
+    // Same component name + same API version, BUT edited file content v2 -> MUST BE BLOCKED before backup/deploy
+    let contentMismatchDeployStarted = false;
+    const blockedEditedDeploy = await startValidationOrDeployment(
+      {
+        sourceOrgId: src.id,
+        targetOrgId: prod.id,
+        operationType: 'deployment',
+        checkOnly: false,
+        confirmDeploy: true,
+        confirmOrgName: prod.name,
+        apiVersion: '65.0',
+        components: valComponents,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://strictprod.my.salesforce.com', accessToken: 'tok' }),
+        retrieveZipFn: async () => ({
+          zipFileBase64: 'ZIP_V2',
+          fileProperties: [{ type: 'ApexClass', fullName: 'ContentCheckedSvc' }],
+          files: [
+            {
+              fileName: 'classes/ContentCheckedSvc.cls',
+              content: 'public class ContentCheckedSvc { public static Integer ver() { return 2; } }',
+            },
+          ],
+          messages: [],
+          totalBytes: 120,
+        }),
+        startDeployFn: async () => {
+          contentMismatchDeployStarted = true;
+          return { asyncProcessId: '0AfSHOULDNOTDEPLOY' };
+        },
+      }
+    );
+    assert.equal(contentMismatchDeployStarted, false);
+    assert.equal(blockedEditedDeploy.status, 'Failed');
+    assert.match(blockedEditedDeploy.errorMessage, /file contents do not match/i);
+
+    // --- Fix 4: Client-supplied ZIPs derive components & apply hash, risk, and backup rules (or reject) ---
+    await assert.rejects(
+      () =>
+        startValidationOrDeployment({
+          sourceOrgId: src.id,
+          targetOrgId: tgt.id,
+          operationType: 'validation',
+          checkOnly: true,
+          zipFileBase64: 'not-valid-zip-bytes',
+        }),
+      (err) => err.code === 'INVALID_CLIENT_ZIP'
+    );
+
+    const incompleteClientZip = await createValidZipBase64({
+      apiVersion: '65.0',
+      types: [{ name: 'ApexClass', members: ['MissingFileClass'] }],
+      files: {},
+    });
+    await assert.rejects(
+      () =>
+        startValidationOrDeployment({
+          sourceOrgId: src.id,
+          targetOrgId: tgt.id,
+          operationType: 'validation',
+          checkOnly: true,
+          zipFileBase64: incompleteClientZip,
+        }),
+      (err) => err.code === 'INVALID_CLIENT_ZIP'
+    );
+
+    // Critical risk components inside client ZIP without explicit components[] must trigger Prod risk guardrail!
+    const criticalClientZip = await createValidZipBase64({
+      apiVersion: '65.0',
+      types: [
+        { name: 'Profile', members: ['Admin'] },
+        { name: 'PermissionSet', members: ['Super_Access'] },
+        { name: 'Flow', members: ['Billing_Master_Flow'] },
+        { name: 'ApexTrigger', members: ['AccountTrigger'] },
+        { name: 'ApexClass', members: ['BillingEngine'] },
+        { name: 'SharingRules', members: ['Account'] },
+      ],
+      files: {
+        'profiles/Admin.profile': '<Profile/>',
+        'permissionsets/Super_Access.permissionset': '<PermissionSet/>',
+        'flows/Billing_Master_Flow.flow': '<Flow/>',
+        'triggers/AccountTrigger.trigger': 'trigger AccountTrigger on Account (before insert) {}',
+        'classes/BillingEngine.cls': 'public class BillingEngine {}',
+        'sharingRules/Account.sharingRules': '<SharingRules/>',
+      },
+    });
+    // Validate that critical client ZIP first
+    await startValidationOrDeployment(
+      {
+        sourceOrgId: src.id,
+        targetOrgId: prod.id,
+        operationType: 'validation',
+        checkOnly: true,
+        testLevel: 'RunLocalTests',
+        zipFileBase64: criticalClientZip,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://strictprod.my.salesforce.com', accessToken: 'tok' }),
+        startDeployFn: async () => ({ asyncProcessId: '0AfVALZIPCRIT', done: false }),
+        checkDeployStatusFn: async () => ({
+          id: '0AfVALZIPCRIT',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 6,
+          numberComponentErrors: 0,
+          numberTestsTotal: 2,
+          numberTestsCompleted: 2,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+    // Deploying that same validated critical client ZIP to Prod without criticalRiskOverrideReason is blocked!
+    await assert.rejects(
+      () =>
+        startValidationOrDeployment({
+          sourceOrgId: src.id,
+          targetOrgId: prod.id,
+          operationType: 'deployment',
+          checkOnly: false,
+          confirmDeploy: true,
+          confirmOrgName: prod.name,
+          zipFileBase64: criticalClientZip,
+        }),
+      (err) => err.code === 'CRITICAL_RISK_BLOCKED'
+    );
+
+    // Valid client ZIP to Sandbox derives components AND captures pre-deploy target backup!
+    const validClientZip = await createValidZipBase64({
+      apiVersion: '65.0',
+      types: [{ name: 'ApexClass', members: ['ZipDerivedClass'] }],
+      files: { 'classes/ZipDerivedClass.cls': 'public class ZipDerivedClass {}' },
+    });
+    let backupRequestedForDerived = false;
+    const clientZipDeploy = await startValidationOrDeployment(
+      {
+        sourceOrgId: src.id,
+        targetOrgId: tgt.id,
+        operationType: 'deployment',
+        checkOnly: false,
+        confirmDeploy: true,
+        zipFileBase64: validClientZip,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://tgt.my.salesforce.com', accessToken: 'tok' }),
+        retrieveZipFn: async ({ components }) => {
+          backupRequestedForDerived = true;
+          assert.deepEqual(components, [
+            { metadataType: 'ApexClass', fullName: 'ZipDerivedClass' },
+          ]);
+          return {
+            zipFileBase64: 'ZIP_BACKUP_TGT',
+            fileProperties: [{ type: 'ApexClass', fullName: 'ZipDerivedClass' }],
+            files: [{ fileName: 'classes/ZipDerivedClass.cls', content: 'old' }],
+            messages: [],
+            totalBytes: 50,
+          };
+        },
+        startDeployFn: async () => ({ asyncProcessId: '0AfZIPDERIVED', done: false }),
+        checkDeployStatusFn: async () => ({
+          id: '0AfZIPDERIVED',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 1,
+          numberComponentErrors: 0,
+          numberTestsTotal: 0,
+          numberTestsCompleted: 0,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+    assert.equal(backupRequestedForDerived, true);
+    assert.equal(clientZipDeploy.status, 'Succeeded');
+    assert.equal(clientZipDeploy.hasBackup, true);
+
+    // --- Fix 5: Temporary status check errors are retried, then become Unknown (never Failed) ---
+    let retryAttempt = 0;
+    const recoveredAfterTempErr = await startValidationOrDeployment(
+      {
+        sourceOrgId: src.id,
+        targetOrgId: tgt.id,
+        operationType: 'validation',
+        checkOnly: true,
+        zipFileBase64: validClientZip,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://tgt.my.salesforce.com', accessToken: 'tok' }),
+        startDeployFn: async () => ({ asyncProcessId: '0AfTEMP_RECOVER', done: false }),
+        checkDeployStatusFn: async () => {
+          retryAttempt += 1;
+          if (retryAttempt <= 2) {
+            const netErr = new Error('503 Service Unavailable');
+            netErr.statusCode = 503;
+            throw netErr;
+          }
+          return {
+            id: '0AfTEMP_RECOVER',
+            done: true,
+            status: 'Succeeded',
+            success: true,
+            numberComponentsDeployed: 1,
+            numberComponentErrors: 0,
+            numberTestsTotal: 0,
+            numberTestsCompleted: 0,
+            numberTestErrors: 0,
+            componentSuccesses: [],
+            componentFailures: [],
+            testFailures: [],
+            codeCoverageWarnings: [],
+          };
+        },
+        pollIntervalMs: 1,
+        maxIntervalMs: 2,
+        maxPolls: 5,
+      }
+    );
+    assert.equal(retryAttempt, 3);
+    assert.equal(recoveredAfterTempErr.status, 'Succeeded');
+    assert.ok(
+      recoveredAfterTempErr.events.some((e) => e.stage === 'Status Check Retry')
+    );
+
+    let persistentTempAttempts = 0;
+    const unknownOnTempPoll = await startValidationOrDeployment(
+      {
+        sourceOrgId: src.id,
+        targetOrgId: tgt.id,
+        operationType: 'validation',
+        checkOnly: true,
+        zipFileBase64: validClientZip,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://tgt.my.salesforce.com', accessToken: 'tok' }),
+        startDeployFn: async () => ({ asyncProcessId: '0AfTEMP_UNKNOWN', done: false }),
+        checkDeployStatusFn: async () => {
+          persistentTempAttempts += 1;
+          const err = new Error('ECONNRESET');
+          err.code = 'SF_NETWORK_ERROR';
+          throw err;
+        },
+        pollIntervalMs: 1,
+        maxIntervalMs: 2,
+        maxPolls: 3,
+      }
+    );
+    assert.equal(persistentTempAttempts, 3);
+    assert.equal(unknownOnTempPoll.status, 'Unknown');
+    assert.notEqual(unknownOnTempPoll.status, 'Failed');
+
+    let syncAttempts = 0;
+    const syncedUnknown = await syncDeploymentJobStatus(unknownOnTempPoll.jobId, {
+      authRunner: async (_orgId, fn) =>
+        fn({ instanceUrl: 'https://tgt.my.salesforce.com', accessToken: 'tok' }),
+      checkDeployStatusFn: async () => {
+        syncAttempts += 1;
+        const err = new Error('Gateway timeout');
+        err.statusCode = 504;
+        throw err;
+      },
+      maxRetries: 2,
+      retryDelayMs: 1,
+    });
+    assert.equal(syncAttempts, 3);
+    assert.equal(syncedUnknown.status, 'Unknown');
+    assert.notEqual(syncedUnknown.status, 'Failed');
   });
 });
