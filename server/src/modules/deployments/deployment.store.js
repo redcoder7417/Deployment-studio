@@ -47,6 +47,72 @@ export function computePackageContentHash({
   return null;
 }
 
+/**
+ * Computes a deterministic SHA-256 hash over retrieved or uploaded ZIP file contents.
+ * Used to verify Production validations match actual file contents, not just component names.
+ */
+export function computeRetrievedFilesHash({
+  files = [],
+  zipFileBase64 = null,
+  apiVersion = '',
+  components = [],
+} = {}) {
+  const cleanFiles = Array.isArray(files)
+    ? files
+        .filter((f) => f?.fileName)
+        .map((f) => ({
+          fileName: String(f.fileName).replace(/\\/g, '/'),
+          content: typeof f.content === 'string' ? f.content : null,
+        }))
+        .sort((a, b) => a.fileName.localeCompare(b.fileName))
+    : [];
+
+  const hasFileContents = cleanFiles.some((f) => f.content !== null);
+  if (hasFileContents) {
+    const fileDigests = cleanFiles.map((f) => ({
+      fileName: f.fileName,
+      sha256: crypto
+        .createHash('sha256')
+        .update(f.content ?? '', 'utf8')
+        .digest('hex'),
+    }));
+    return crypto
+      .createHash('sha256')
+      .update(
+        JSON.stringify({
+          apiVersion: String(apiVersion || '').trim(),
+          files: fileDigests,
+        })
+      )
+      .digest('hex');
+  }
+
+  if (zipFileBase64) {
+    const normalizedComps = Array.isArray(components)
+      ? components
+          .filter((c) => c?.metadataType && c?.fullName)
+          .map((c) => `${String(c.metadataType).trim()}::${String(c.fullName).trim()}`)
+          .sort()
+      : [];
+    return crypto
+      .createHash('sha256')
+      .update(
+        JSON.stringify({
+          apiVersion: String(apiVersion || '').trim(),
+          components: normalizedComps,
+          fileNames: cleanFiles.map((f) => f.fileName),
+          zipSha256: crypto
+            .createHash('sha256')
+            .update(String(zipFileBase64))
+            .digest('hex'),
+        })
+      )
+      .digest('hex');
+  }
+
+  return null;
+}
+
 function mapEventRow(row) {
   return {
     id: row.id,
@@ -138,6 +204,7 @@ function mapJobRow(row, events = undefined) {
     checkOnly: Boolean(row.check_only),
     apiVersion: row.api_version || null,
     packageHash: row.package_hash || null,
+    contentHash: row.content_hash || null,
     sourceValidationJobId: row.source_validation_job_id || null,
     quickDeployUsedAt: row.quick_deploy_used_at || null,
     rollbackOfJobId: row.rollback_of_job_id || null,
@@ -191,6 +258,7 @@ export async function createDeploymentJob({
   checkOnly,
   apiVersion = null,
   packageHash = null,
+  contentHash = null,
   sourceValidationJobId = null,
   rollbackOfJobId = null,
   riskAssessmentId = null,
@@ -220,7 +288,7 @@ export async function createDeploymentJob({
       `INSERT INTO deployment_jobs (
         job_id, sf_async_id, package_id, package_name, deployment_name,
         source_org_id, source_org_name, target_org_id, target_org_name, target_env_type,
-        operation_type, check_only, api_version, package_hash, source_validation_job_id, quick_deploy_used_at, rollback_of_job_id,
+        operation_type, check_only, api_version, package_hash, content_hash, source_validation_job_id, quick_deploy_used_at, rollback_of_job_id,
         risk_assessment_id, risk_level, risk_override_reason, confirmed_org_name,
         test_level, run_tests_json, rollback_on_error, ignore_warnings,
         status, validation_status, deployment_status, current_stage,
@@ -228,7 +296,7 @@ export async function createDeploymentJob({
         tests_total, tests_completed, tests_failed,
         error_message, details_json, components_json, initiated_by,
         started_at, completed_at, created_at
-      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Queued', ?, ?, 'Queued', ?, 0, 0, 0, 0, 0, NULL, ?, ?, ?, ?, NULL, ?)`
+      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Queued', ?, ?, 'Queued', ?, 0, 0, 0, 0, 0, NULL, ?, ?, ?, ?, NULL, ?)`
     ).run(
       jobId,
       packageId,
@@ -243,6 +311,7 @@ export async function createDeploymentJob({
       checkOnly ? 1 : 0,
       apiVersion,
       effectiveHash,
+      contentHash,
       sourceValidationJobId,
       rollbackOfJobId,
       riskAssessmentId,
@@ -326,13 +395,15 @@ export async function updateDeploymentJob(jobId, patch = {}) {
     patch.quickDeployUsedAt !== undefined
       ? patch.quickDeployUsedAt
       : existing.quick_deploy_used_at;
+  const contentHash =
+    patch.contentHash !== undefined ? patch.contentHash : existing.content_hash;
 
   db.prepare(
     `UPDATE deployment_jobs
      SET sf_async_id = ?, status = ?, validation_status = ?, deployment_status = ?,
          current_stage = ?, components_deployed = ?, components_errors = ?,
          tests_total = ?, tests_completed = ?, tests_failed = ?,
-         error_message = ?, details_json = ?, completed_at = ?, quick_deploy_used_at = ?
+         error_message = ?, details_json = ?, completed_at = ?, quick_deploy_used_at = ?, content_hash = ?
      WHERE job_id = ?`
   ).run(
     sfAsyncId,
@@ -349,6 +420,7 @@ export async function updateDeploymentJob(jobId, patch = {}) {
     detailsJson,
     completedAt,
     quickDeployUsedAt,
+    contentHash,
     jobId
   );
 
@@ -496,9 +568,11 @@ export async function listIncompleteDeploymentJobs() {
 
 export async function findSucceededValidationForPackage({
   targetOrgId,
-  packageHash,
+  packageHash = null,
+  contentHash = null,
+  requireContentMatch = false,
 }) {
-  if (!targetOrgId || !packageHash) return null;
+  if (!targetOrgId || (!packageHash && !contentHash)) return null;
   const db = getDatabase();
   const rows = db
     .prepare(
@@ -512,13 +586,24 @@ export async function findSucceededValidationForPackage({
     .all(targetOrgId);
 
   for (const row of rows) {
+    if (contentHash && (requireContentMatch || row.content_hash)) {
+      if (!row.content_hash || row.content_hash !== contentHash) {
+        continue;
+      }
+      return mapJobRow(row);
+    }
+
+    if (requireContentMatch) {
+      continue;
+    }
+
     const rowHash =
       row.package_hash ||
       computePackageContentHash({
         components: parseJsonSafe(row.components_json, []),
         apiVersion: row.api_version || '',
       });
-    if (rowHash && rowHash === packageHash) {
+    if (packageHash && rowHash && rowHash === packageHash) {
       return mapJobRow(row);
     }
   }

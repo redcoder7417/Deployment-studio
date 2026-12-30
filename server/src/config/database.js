@@ -374,6 +374,9 @@ function initializeSchema(db) {
   if (!jobColNames.has('confirmed_org_name')) {
     db.exec('ALTER TABLE deployment_jobs ADD COLUMN confirmed_org_name TEXT');
   }
+  if (!jobColNames.has('content_hash')) {
+    db.exec('ALTER TABLE deployment_jobs ADD COLUMN content_hash TEXT');
+  }
 }
 
 export function getDatabase() {
