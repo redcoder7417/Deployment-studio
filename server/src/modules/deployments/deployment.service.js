@@ -45,6 +45,25 @@ const VALID_TEST_LEVELS = new Set([
   'RunAllTestsInOrg',
 ]);
 
+function requireDeploymentTitle(rawTitle, label = 'Title') {
+  const clean = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+  if (clean.length < 2) {
+    throw new AppError(
+      `${label} is required (at least 2 characters).`,
+      400,
+      'INVALID_DEPLOYMENT_TITLE'
+    );
+  }
+  if (clean.length > 140) {
+    throw new AppError(
+      `${label} cannot exceed 140 characters.`,
+      400,
+      'INVALID_DEPLOYMENT_TITLE'
+    );
+  }
+  return clean;
+}
+
 function isTemporaryStatusError(err) {
   if (!err) return false;
   const code = String(err.code || '').toUpperCase();
@@ -1388,6 +1407,11 @@ export async function startValidationOrDeployment(
     riskLevel: null,
     riskOverrideReason: null,
   };
+  const deploymentName = requireDeploymentTitle(
+    body.deploymentName,
+    checkOnly ? 'Validation title' : 'Deployment title'
+  );
+
   if (!checkOnly && targetOrg.environmentType === 'Production') {
     prodGuardrails = await enforceProductionGuardrails({
       targetOrg,
@@ -1404,10 +1428,6 @@ export async function startValidationOrDeployment(
       actor: body.initiatedBy || 'Deploy Studio User',
     });
   }
-
-  const deploymentName =
-    String(body.deploymentName || '').trim() ||
-    `${packageName || 'Ad-hoc Package'} (${checkOnly ? 'Validation' : 'Deploy'})`;
 
   const job = await createDeploymentJob({
     packageId,
@@ -1940,15 +1960,16 @@ export async function startDestructiveDeployment(
     actor: body.initiatedBy || 'Deploy Studio User',
   });
 
+  const deploymentName = requireDeploymentTitle(
+    body.deploymentName,
+    'Destructive deployment title'
+  );
+
   const built = await buildDestructiveChangesZipBase64({
     components: validComponents,
     apiVersion: effectiveApiVersion,
     placement,
   });
-
-  const deploymentName =
-    String(body.deploymentName || '').trim() ||
-    `Destructive Delete on ${targetOrg.name} (${validComponents.length} items)`;
 
   const job = await createDeploymentJob({
     packageId: body.packageId || null,
@@ -2443,9 +2464,10 @@ export async function startQuickDeploy(
     targetOrg.detectedApiVersion ||
     env.sfApiVersion;
 
-  const deploymentName =
-    String(body.deploymentName || '').trim() ||
-    `${valJob.deploymentName} (Quick Deploy)`;
+  const deploymentName = requireDeploymentTitle(
+    body.deploymentName,
+    'Quick deployment title'
+  );
 
   const job = await createDeploymentJob({
     packageId: valJob.packageId,

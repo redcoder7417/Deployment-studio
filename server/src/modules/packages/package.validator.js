@@ -152,6 +152,24 @@ export function validateComparisonPackageRequest(body) {
   };
 }
 
+export function validatePackageTitle(rawName, label = 'Package title') {
+  if (!rawName || typeof rawName !== 'string' || rawName.trim().length < 2) {
+    throw new AppError(
+      `${label} must be at least 2 characters.`,
+      400,
+      'INVALID_PACKAGE_NAME'
+    );
+  }
+  if (rawName.trim().length > 120) {
+    throw new AppError(
+      `${label} cannot exceed 120 characters.`,
+      400,
+      'INVALID_PACKAGE_NAME'
+    );
+  }
+  return rawName.trim();
+}
+
 export function validateSavePackageRequest(body) {
   const {
     name,
@@ -163,20 +181,7 @@ export function validateSavePackageRequest(body) {
     changeNote = '',
   } = body || {};
 
-  if (!name || typeof name !== 'string' || name.trim().length < 2) {
-    throw new AppError(
-      'Package name must be at least 2 characters.',
-      400,
-      'INVALID_PACKAGE_NAME'
-    );
-  }
-  if (name.trim().length > 120) {
-    throw new AppError(
-      'Package name cannot exceed 120 characters.',
-      400,
-      'INVALID_PACKAGE_NAME'
-    );
-  }
+  const cleanName = validatePackageTitle(name, 'Package name');
 
   const cleanSourceOrg =
     typeof sourceOrgId === 'string' && sourceOrgId.trim()
@@ -200,7 +205,7 @@ export function validateSavePackageRequest(body) {
     validatePackageComponents(components);
 
   return {
-    name: name.trim(),
+    name: cleanName,
     description: typeof description === 'string' ? description.trim().slice(0, 500) : '',
     sourceOrgId: cleanSourceOrg,
     targetOrgId: cleanTargetOrg,

@@ -94,6 +94,7 @@ test('Phase 2 (Security 6-9 & 16): Enforces deployment password setup (min 10 ch
     // 2. Validations NEVER ask for or require a password
     const valJob = await startValidationOrDeployment(
       {
+        deploymentName: 'No-Password Validation',
         sourceOrgId: src.id,
         targetOrgId: tgt.id,
         operationType: 'validation',
@@ -130,6 +131,7 @@ test('Phase 2 (Security 6-9 & 16): Enforces deployment password setup (min 10 ch
     await assert.rejects(
       () =>
         startValidationOrDeployment({
+          deploymentName: 'No-Password Standard Deploy',
           sourceOrgId: src.id,
           targetOrgId: tgt.id,
           operationType: 'deployment',
@@ -140,12 +142,17 @@ test('Phase 2 (Security 6-9 & 16): Enforces deployment password setup (min 10 ch
       (err) => err.code === 'DEPLOY_PASSWORD_SETUP_REQUIRED'
     );
     await assert.rejects(
-      () => startQuickDeploy(valJob.jobId, { confirmDeploy: true }),
+      () =>
+        startQuickDeploy(valJob.jobId, {
+          deploymentName: 'No-Password Quick Deploy',
+          confirmDeploy: true,
+        }),
       (err) => err.code === 'DEPLOY_PASSWORD_SETUP_REQUIRED'
     );
     await assert.rejects(
       () =>
         startDestructiveDeployment({
+          deploymentName: 'No-Password Destructive Deploy',
           targetOrgId: tgt.id,
           confirmDeploy: true,
           confirmDestructiveText: `DELETE ${tgt.name}`,
@@ -208,6 +215,7 @@ test('Phase 2 (Security 6-9 & 16): Enforces deployment password setup (min 10 ch
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        deploymentName: 'Wrong Password Deploy',
         sourceOrgId: src.id,
         targetOrgId: tgt.id,
         operationType: 'deployment',
@@ -221,6 +229,7 @@ test('Phase 2 (Security 6-9 & 16): Enforces deployment password setup (min 10 ch
 
     const realDeploy = await startValidationOrDeployment(
       {
+        deploymentName: 'Valid Password Deploy',
         sourceOrgId: src.id,
         targetOrgId: tgt.id,
         operationType: 'deployment',

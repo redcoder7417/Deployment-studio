@@ -289,6 +289,7 @@ test('Phase 2 (Archive, Reset & Restore 10-16): Blocks active jobs, rejects inst
     await assert.rejects(
       () =>
         startValidationOrDeployment({
+          deploymentName: 'Next Post-Reset Deploy',
           sourceOrgId: src.id,
           targetOrgId: tgt.id,
           operationType: 'deployment',

@@ -119,6 +119,7 @@ test('Phase 1.3: Poll timeout marks job Unknown (not Failed), syncDeploymentJobS
     // 1. Poll timeout results in Unknown
     const timedOutJob = await startValidationOrDeployment(
       {
+        deploymentName: 'Poll Timeout Validation',
         sourceOrgId: src.id,
         targetOrgId: tgt.id,
         operationType: 'validation',
@@ -337,6 +338,7 @@ test('Phase 1.4: Cancel during startDeploy calls cancelDeploy once async ID arri
 
     const initialJob = await startValidationOrDeployment(
       {
+        deploymentName: 'Inflight Cancel Deploy',
         sourceOrgId: src.id,
         targetOrgId: tgt.id,
         operationType: 'deployment',
@@ -486,6 +488,7 @@ test('Phase 1.5: Missing components check inspects retrieved.messages and filePr
     let startDeployCalled = false;
     const blockedJob = await startValidationOrDeployment(
       {
+        deploymentName: 'Missing Components Blocked Deploy',
         sourceOrgId: src.id,
         targetOrgId: tgt.id,
         operationType: 'deployment',
@@ -569,6 +572,7 @@ test('Phase 2.1 & 2.4: Enforces requireValidationBeforeProd (same content), defa
     await assert.rejects(
       () =>
         startValidationOrDeployment({
+          deploymentName: 'Blocked Prod Unvalidated',
           sourceOrgId: src.id,
           targetOrgId: prod.id,
           operationType: 'deployment',
@@ -583,6 +587,7 @@ test('Phase 2.1 & 2.4: Enforces requireValidationBeforeProd (same content), defa
     let capturedDeployOptions = null;
     const valJob = await startValidationOrDeployment(
       {
+        deploymentName: 'Validate Package A',
         sourceOrgId: src.id,
         targetOrgId: prod.id,
         operationType: 'validation',
@@ -631,6 +636,7 @@ test('Phase 2.1 & 2.4: Enforces requireValidationBeforeProd (same content), defa
     await assert.rejects(
       () =>
         startValidationOrDeployment({
+          deploymentName: 'Diff Content Prod Deploy',
           sourceOrgId: src.id,
           targetOrgId: prod.id,
           operationType: 'deployment',
@@ -649,6 +655,7 @@ test('Phase 2.1 & 2.4: Enforces requireValidationBeforeProd (same content), defa
     let prodDeployOpts = null;
     const prodJob = await startValidationOrDeployment(
       {
+        deploymentName: 'Deploy Package A to Prod',
         sourceOrgId: src.id,
         targetOrgId: prod.id,
         operationType: 'deployment',
@@ -770,7 +777,7 @@ test('Phase 4.1: Quick deploy via deployRecentValidation enforces test/window/si
     assert.equal(noTestFetched.quickDeployEligible, false);
 
     await assert.rejects(
-      () => startQuickDeploy(noTestVal.jobId, { confirmDeploy: true }),
+      () => startQuickDeploy(noTestVal.jobId, { deploymentName: 'NoTest QD', confirmDeploy: true }),
       (err) => err.code === 'QUICK_DEPLOY_INELIGIBLE'
     );
 
@@ -796,7 +803,7 @@ test('Phase 4.1: Quick deploy via deployRecentValidation enforces test/window/si
 
     const qdJob = await startQuickDeploy(
       validWithTests.jobId,
-      { confirmDeploy: true, deploymentPassword: TEST_DEPLOY_PASSWORD, waitForCompletion: true },
+      { deploymentName: 'Tested Quick Deploy', confirmDeploy: true, deploymentPassword: TEST_DEPLOY_PASSWORD, waitForCompletion: true },
       {
         authRunner: async (_orgId, fn) =>
           fn({ instanceUrl: 'https://tgt.my.salesforce.com', accessToken: 'tok' }),
@@ -832,7 +839,7 @@ test('Phase 4.1: Quick deploy via deployRecentValidation enforces test/window/si
     const reusedCheck = await getDeploymentJob(validWithTests.jobId);
     assert.equal(reusedCheck.quickDeployEligible, false);
     await assert.rejects(
-      () => startQuickDeploy(validWithTests.jobId, { confirmDeploy: true }),
+      () => startQuickDeploy(validWithTests.jobId, { deploymentName: 'Reused QD', confirmDeploy: true }),
       (err) => err.code === 'QUICK_DEPLOY_INELIGIBLE'
     );
 
@@ -861,6 +868,7 @@ test('Phase 4.2: Pre-deploy target backup captures prior ZIP, rollback restores 
     let capturedRollbackZip = null;
     const deployedJob = await startValidationOrDeployment(
       {
+        deploymentName: 'Backup Scope Deploy',
         sourceOrgId: src.id,
         targetOrgId: tgt.id,
         operationType: 'deployment',
@@ -1009,6 +1017,7 @@ test('Phase 4.3: Destructive changes generate destructiveChanges.xml ZIP, enforc
     await assert.rejects(
       () =>
         startDestructiveDeployment({
+          deploymentName: 'Wrong Confirmation Delete',
           targetOrgId: tgt.id,
           confirmDeploy: true,
           confirmDestructiveText: 'WRONG TEXT',
@@ -1021,6 +1030,7 @@ test('Phase 4.3: Destructive changes generate destructiveChanges.xml ZIP, enforc
     let capturedOpts = null;
     const delJob = await startDestructiveDeployment(
       {
+        deploymentName: 'Obsolete Cleanup Delete',
         targetOrgId: tgt.id,
         confirmDeploy: true,
         confirmDestructiveText: `DELETE ${tgt.name}`,
@@ -1098,6 +1108,7 @@ test('Phase 4.4: Production guardrails require org name confirmation, default to
     // Pre-satisfy validation guardrail with matching components
     await startValidationOrDeployment(
       {
+        deploymentName: 'Critical Guardrail Validation',
         sourceOrgId: src.id,
         targetOrgId: prod.id,
         operationType: 'validation',
@@ -1144,6 +1155,7 @@ test('Phase 4.4: Production guardrails require org name confirmation, default to
     await assert.rejects(
       () =>
         startValidationOrDeployment({
+          deploymentName: 'Wrong Org Prod Deploy',
           sourceOrgId: src.id,
           targetOrgId: prod.id,
           operationType: 'deployment',
@@ -1160,6 +1172,7 @@ test('Phase 4.4: Production guardrails require org name confirmation, default to
     await assert.rejects(
       () =>
         startValidationOrDeployment({
+          deploymentName: 'Critical Unoverridden Deploy',
           sourceOrgId: src.id,
           targetOrgId: prod.id,
           operationType: 'deployment',
@@ -1176,6 +1189,7 @@ test('Phase 4.4: Production guardrails require org name confirmation, default to
     let capturedTestLevel = null;
     const prodJob = await startValidationOrDeployment(
       {
+        deploymentName: 'Emergency Tax Patch CHG-9001',
         sourceOrgId: src.id,
         targetOrgId: prod.id,
         operationType: 'deployment',
@@ -1313,6 +1327,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
     let startDeployCalledOnBackupFail = false;
     const failedBackupJob = await startValidationOrDeployment(
       {
+        deploymentName: 'Failed Backup Deploy',
         sourceOrgId: src.id,
         targetOrgId: tgt.id,
         operationType: 'deployment',
@@ -1358,6 +1373,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
     // Partial target backup classifies CustomField present in target Account.object XML as existing and missing field as new
     const childBackupDeploy = await startValidationOrDeployment(
       {
+        deploymentName: 'Child Backup Deploy',
         sourceOrgId: src.id,
         targetOrgId: tgt.id,
         operationType: 'deployment',
@@ -1439,6 +1455,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
     const valComponents = [{ metadataType: 'ApexClass', fullName: 'ContentCheckedSvc' }];
     const valV1 = await startValidationOrDeployment(
       {
+        deploymentName: 'Content Checked Validation',
         sourceOrgId: src.id,
         targetOrgId: prod.id,
         operationType: 'validation',
@@ -1489,6 +1506,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
     let contentMismatchDeployStarted = false;
     const blockedEditedDeploy = await startValidationOrDeployment(
       {
+        deploymentName: 'Content Mismatch Deploy',
         sourceOrgId: src.id,
         targetOrgId: prod.id,
         operationType: 'deployment',
@@ -1529,6 +1547,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
     await assert.rejects(
       () =>
         startValidationOrDeployment({
+          deploymentName: 'Corrupt ZIP Validation',
           sourceOrgId: src.id,
           targetOrgId: tgt.id,
           operationType: 'validation',
@@ -1546,6 +1565,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
     await assert.rejects(
       () =>
         startValidationOrDeployment({
+          deploymentName: 'Incomplete ZIP Validation',
           sourceOrgId: src.id,
           targetOrgId: tgt.id,
           operationType: 'validation',
@@ -1578,6 +1598,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
     // Validate that critical client ZIP first
     await startValidationOrDeployment(
       {
+        deploymentName: 'Critical Client ZIP Validation',
         sourceOrgId: src.id,
         targetOrgId: prod.id,
         operationType: 'validation',
@@ -1612,6 +1633,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
     await assert.rejects(
       () =>
         startValidationOrDeployment({
+          deploymentName: 'Critical Client ZIP Prod Deploy',
           sourceOrgId: src.id,
           targetOrgId: prod.id,
           operationType: 'deployment',
@@ -1632,6 +1654,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
     let backupRequestedForDerived = false;
     const clientZipDeploy = await startValidationOrDeployment(
       {
+        deploymentName: 'Valid Client ZIP Deploy',
         sourceOrgId: src.id,
         targetOrgId: tgt.id,
         operationType: 'deployment',
@@ -1684,6 +1707,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
     let retryAttempt = 0;
     const recoveredAfterTempErr = await startValidationOrDeployment(
       {
+        deploymentName: 'Temp Retry Recovery Validation',
         sourceOrgId: src.id,
         targetOrgId: tgt.id,
         operationType: 'validation',
@@ -1732,6 +1756,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
     let persistentTempAttempts = 0;
     const unknownOnTempPoll = await startValidationOrDeployment(
       {
+        deploymentName: 'Persistent Temp Error Validation',
         sourceOrgId: src.id,
         targetOrgId: tgt.id,
         operationType: 'validation',

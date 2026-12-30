@@ -118,7 +118,7 @@ export async function generateDeploymentWorkbookBuffer(jobs = []) {
   const summaryHeaders = [
     'Job ID',
     'Salesforce Async ID',
-    'Deployment Name',
+    'Deployment Title',
     'Package Name',
     'Operation',
     'Source Org',
@@ -139,7 +139,7 @@ export async function generateDeploymentWorkbookBuffer(jobs = []) {
     j.jobId,
     j.sfAsyncId || '',
     j.deploymentName,
-    j.packageName || 'Ad-hoc',
+    j.packageName || '',
     j.checkOnly ? 'Check-Only Validation' : 'Deployment',
     j.sourceOrg?.name || '',
     j.targetOrg?.name || '',
@@ -164,7 +164,7 @@ export async function generateDeploymentWorkbookBuffer(jobs = []) {
   const componentHeaders = [
     'Job ID',
     'Salesforce Async ID',
-    'Deployment Name',
+    'Deployment Title',
     'Source Org',
     'Target Org',
     'Metadata Type',

@@ -21,6 +21,7 @@ import {
   validateComparisonPackageRequest,
   validateManifestRequest,
   validatePackageComponents,
+  validatePackageTitle,
   validateSavePackageRequest,
 } from './package.validator.js';
 import { generatePackageXml } from './packageXml.generator.js';
@@ -401,6 +402,7 @@ export async function importPackageFromXml(body) {
     targetOrgId = null,
   } = body || {};
 
+  const cleanTitle = validatePackageTitle(name, 'Package title');
   const parsed = parsePackageXml(xml);
   const { packageXml, typesSummary } = generatePackageXml({
     components: parsed.components,
@@ -409,7 +411,7 @@ export async function importPackageFromXml(body) {
 
   if (save) {
     const saved = await saveNewPackage({
-      name: name || 'Imported Package',
+      name: cleanTitle,
       description,
       sourceOrgId,
       targetOrgId,
@@ -426,6 +428,7 @@ export async function importPackageFromXml(body) {
 
   return {
     saved: false,
+    name: cleanTitle,
     apiVersion: parsed.apiVersion,
     totalComponents: parsed.components.length,
     duplicatesRemoved: parsed.duplicatesRemoved,
