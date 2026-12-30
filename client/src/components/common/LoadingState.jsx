@@ -1,7 +1,7 @@
 import { Loader2 } from 'lucide-react';
 
 export default function LoadingState({
-  message = 'Loading demonstration data...',
+  message = 'Loading workspace data...',
   compact = false,
 }) {
   return (

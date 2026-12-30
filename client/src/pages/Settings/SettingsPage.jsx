@@ -397,7 +397,7 @@ export default function SettingsPage() {
           {/* LLM Provider Configuration */}
           <div className="stitch-glass-card border-[#004AC6]/25 p-5">
             <h2 className="font-headline mb-1 text-[15px] font-semibold text-[#191B23]">
-              AI & LLM Provider Integration (DS-019)
+              AI &amp; LLM Provider Integration
             </h2>
             <p className="mb-3 text-xs text-slate-500">
               API keys are encrypted at rest with AES-256-GCM on the backend and never returned to the browser.
