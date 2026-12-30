@@ -35,6 +35,7 @@ vi.mock('../../services/packageService', () => ({
 
 vi.mock('../../services/metadataService', () => ({
   default: {
+    getMetadataTypes: vi.fn(),
     getMetadataComponents: vi.fn(),
   },
 }));
@@ -58,6 +59,10 @@ function renderPackageBuilder() {
 describe('PackageBuilderPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    metadataService.getMetadataTypes.mockResolvedValue({
+      success: true,
+      data: [],
+    });
     organizationService.getAll.mockResolvedValue({
       organizations: [
         { id: 'org-1', name: 'Dev Org', alias: 'dev', connectionStatus: 'Connected' },
@@ -116,13 +121,18 @@ describe('PackageBuilderPage', () => {
     expect(writeTextMock).toHaveBeenCalled();
   });
 
-  it('loads components by metadata type and imports from saved comparisons', async () => {
+  it('loads components by metadata type, hides already-added components, exposes QueueRoutingConfig, and imports from saved comparisons', async () => {
     const user = userEvent.setup();
+    metadataService.getMetadataTypes.mockResolvedValue({
+      success: true,
+      data: [],
+    });
     metadataService.getMetadataComponents.mockResolvedValue({
       success: true,
       data: {
         components: [
           { id: '1', fullName: 'OrderTriggerHandler', apiVersion: 62, status: 'Active' },
+          { id: '2', fullName: 'BillingTriggerHelper', apiVersion: 62, status: 'Active' },
         ],
       },
     });
@@ -148,6 +158,11 @@ describe('PackageBuilderPage', () => {
 
     renderPackageBuilder();
 
+    // Verify QueueRoutingConfig metadata type is selectable
+    expect(
+      screen.getByRole('option', { name: /QueueRoutingConfig/i })
+    ).toBeInTheDocument();
+
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Load Components/i })).not.toBeDisabled();
     });
@@ -155,11 +170,30 @@ describe('PackageBuilderPage', () => {
     await user.click(screen.getByRole('button', { name: /Load Components/i }));
     await waitFor(() => {
       expect(screen.getByText('OrderTriggerHandler')).toBeInTheDocument();
+      expect(screen.getByText('BillingTriggerHelper')).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: /Add All \(1\)/i }));
+    // Add only OrderTriggerHandler -> it must disappear from the loaded add-picker list immediately
+    await user.click(screen.getByLabelText(/OrderTriggerHandler/i));
+    await user.click(screen.getByRole('button', { name: /Add Selected \(1\)/i }));
     await waitFor(() => {
       expect(screen.getByText('Package Contents (1)')).toBeInTheDocument();
+      expect(screen.getByText(/1 already in package hidden/i)).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole('checkbox', { name: /OrderTriggerHandler/i })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('checkbox', { name: /BillingTriggerHelper/i })
+    ).toBeInTheDocument();
+
+    // Add remaining BillingTriggerHelper -> shows all loaded components are in package
+    await user.click(screen.getByRole('button', { name: /Add All \(1\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Package Contents (2)')).toBeInTheDocument();
+      expect(
+        screen.getByText(/All 2 loaded ApexClass component\(s\) are already in Package Contents/i)
+      ).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole('tab', { name: /From Comparison/i }));
@@ -169,7 +203,7 @@ describe('PackageBuilderPage', () => {
     await user.click(screen.getByRole('button', { name: /Import from Comparison/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Package Contents (2)')).toBeInTheDocument();
+      expect(screen.getByText('Package Contents (3)')).toBeInTheDocument();
       expect(screen.getAllByText('Lead_Flow-1').length).toBeGreaterThanOrEqual(2);
     });
   });

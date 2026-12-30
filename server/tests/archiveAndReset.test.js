@@ -185,6 +185,21 @@ test('Phase 2 (Archive, Reset & Restore 10-16): Blocks active jobs, rejects inst
     const pwd = 'ResetVerifyPassword!99';
     setupInitialDeploymentPassword({ password: pwd, confirmPassword: pwd });
 
+    // 1b. Pre-reset prepare-backup stores a verified backup ZIP without deleting history
+    const preBackupRes = await apiFetch(`${baseUrl}/archives/prepare-backup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archiveDir: customArchiveDir }),
+    });
+    assert.equal(preBackupRes.status, 201);
+    const preBackupArchive = (await preBackupRes.json()).data.archive;
+    assert.ok(preBackupArchive.fileName.startsWith('DeployStudio_Backup_'));
+    assert.ok((await fs.stat(preBackupArchive.archivePath)).isFile());
+    assert.equal(
+      getDatabase().prepare('SELECT COUNT(*) AS c FROM deployment_jobs').get().c,
+      1
+    );
+
     // 2. Wrong confirm text or wrong password blocked on server
     const badTextRes = await apiFetch(`${baseUrl}/archives/reset-history`, {
       method: 'POST',
@@ -232,7 +247,9 @@ test('Phase 2 (Archive, Reset & Restore 10-16): Blocks active jobs, rejects inst
     const db = getDatabase();
     assert.equal(db.prepare('SELECT COUNT(*) AS cnt FROM deployment_jobs').get().cnt, 2);
     assert.equal(db.prepare('SELECT COUNT(*) AS cnt FROM security_credentials').get().cnt, 1);
-    assert.equal((await fs.readdir(customArchiveDir)).length, 0);
+    const filesBeforeReset = await fs.readdir(customArchiveDir);
+    assert.equal(filesBeforeReset.length, 1);
+    assert.ok(filesBeforeReset[0].startsWith('DeployStudio_Backup_'));
 
     // 5. Real reset succeeds: builds verified archive, wipes history/events/backups/password/codes in 1 tx
     const resetRes = await apiFetch(`${baseUrl}/archives/reset-history`, {
@@ -284,8 +301,40 @@ test('Phase 2 (Archive, Reset & Restore 10-16): Blocks active jobs, rejects inst
     assert.equal(detailsText.includes(pwd), false);
     assert.equal(detailsText.includes('tok-uat'), false);
 
-    // Verify next deployment asks for a new password since reset deleted password
+    // Verify post-reset check-only validation succeeds without password, then deployment asks for a new password
     const validZipForNext = await createSampleClassZip('NextCls', 'public class NextCls {}');
+    await startValidationOrDeployment(
+      {
+        deploymentName: 'Next Post-Reset Validation',
+        sourceOrgId: src.id,
+        targetOrgId: tgt.id,
+        operationType: 'validation',
+        checkOnly: true,
+        zipFileBase64: validZipForNext,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://uat.my.salesforce.com', accessToken: 'tok-uat' }),
+        startDeployFn: async () => ({ asyncProcessId: '0AfPOSTVAL1', done: false }),
+        checkDeployStatusFn: async () => ({
+          id: '0AfPOSTVAL1',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 1,
+          numberComponentErrors: 0,
+          numberTestsTotal: 0,
+          numberTestsCompleted: 0,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
     await assert.rejects(
       () =>
         startValidationOrDeployment({

@@ -6,10 +6,18 @@ const archiveService = {
     return response.data;
   },
 
-  async resetHistory({ password, confirmText }) {
+  async prepareBackupArchive({ archiveDir = null } = {}) {
+    const response = await api.post('/archives/prepare-backup', {
+      ...(archiveDir ? { archiveDir } : {}),
+    });
+    return response.data;
+  },
+
+  async resetHistory({ password, confirmText, archiveDir = null }) {
     const response = await api.post('/archives/reset-history', {
       password,
       confirmText,
+      ...(archiveDir ? { archiveDir } : {}),
     });
     return response.data;
   },

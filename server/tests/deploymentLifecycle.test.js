@@ -336,6 +336,39 @@ test('Phase 1.4: Cancel during startDeploy calls cancelDeploy once async ID arri
     let pollStep = 0;
     const cancelTestZip = await createValidZipBase64({ apiVersion: '64.0' });
 
+    await startValidationOrDeployment(
+      {
+        deploymentName: 'Pre-Validate Inflight Cancel',
+        sourceOrgId: src.id,
+        targetOrgId: tgt.id,
+        operationType: 'validation',
+        checkOnly: true,
+        zipFileBase64: cancelTestZip,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://tgt.my.salesforce.com', accessToken: 'tok-tgt' }),
+        startDeployFn: async () => ({ asyncProcessId: '0AfVALINFLIGHT', done: false }),
+        checkDeployStatusFn: async () => ({
+          id: '0AfVALINFLIGHT',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 1,
+          numberComponentErrors: 0,
+          numberTestsTotal: 0,
+          numberTestsCompleted: 0,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+
     const initialJob = await startValidationOrDeployment(
       {
         deploymentName: 'Inflight Cancel Deploy',
@@ -488,13 +521,11 @@ test('Phase 1.5: Missing components check inspects retrieved.messages and filePr
     let startDeployCalled = false;
     const blockedJob = await startValidationOrDeployment(
       {
-        deploymentName: 'Missing Components Blocked Deploy',
+        deploymentName: 'Missing Components Blocked Validation',
         sourceOrgId: src.id,
         targetOrgId: tgt.id,
-        operationType: 'deployment',
-        checkOnly: false,
-        confirmDeploy: true,
-        deploymentPassword: TEST_DEPLOY_PASSWORD,
+        operationType: 'validation',
+        checkOnly: true,
         components: [
           { metadataType: 'ApexClass', fullName: 'AccountController' },
           { metadataType: 'PermissionSet', fullName: 'Missing_PermSet' },
@@ -568,7 +599,7 @@ test('Phase 2.1 & 2.4: Enforces requireValidationBeforeProd (same content), defa
 
     const pkgComponents = [{ metadataType: 'ApexClass', fullName: 'OrderController' }];
 
-    // 1. Production deployment without prior matching validation must be blocked
+    // 1. Both Production and Sandbox deployments without prior matching validation must be blocked
     await assert.rejects(
       () =>
         startValidationOrDeployment({
@@ -581,6 +612,20 @@ test('Phase 2.1 & 2.4: Enforces requireValidationBeforeProd (same content), defa
           components: pkgComponents,
         }),
       (err) => err.code === 'PROD_VALIDATION_REQUIRED'
+    );
+    await assert.rejects(
+      () =>
+        startValidationOrDeployment({
+          deploymentName: 'Blocked Sandbox Unvalidated',
+          sourceOrgId: prod.id,
+          targetOrgId: src.id,
+          operationType: 'deployment',
+          checkOnly: false,
+          confirmDeploy: true,
+          deploymentPassword: TEST_DEPLOY_PASSWORD,
+          components: pkgComponents,
+        }),
+      (err) => err.code === 'VALIDATION_REQUIRED'
     );
 
     // 2. Validate package A cleanly (and capture defaultTestLevel / rollbackOnError passed to startDeploy)
@@ -864,6 +909,54 @@ test('Phase 4.2: Pre-deploy target backup captures prior ZIP, rollback restores 
       { metadataType: 'ApexClass', fullName: 'ExistingSvc' },
       { metadataType: 'ApexClass', fullName: 'BrandNewHelper' },
     ];
+
+    await startValidationOrDeployment(
+      {
+        deploymentName: 'Validate Backup Scope Package',
+        sourceOrgId: src.id,
+        targetOrgId: tgt.id,
+        operationType: 'validation',
+        checkOnly: true,
+        apiVersion: '65.0',
+        components: pkgComponents,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://src.my.salesforce.com', accessToken: 'tok' }),
+        retrieveZipFn: async () => ({
+          zipFileBase64: 'SOURCE_ZIP_B64',
+          files: [
+            { fileName: 'package.xml' },
+            { fileName: 'classes/ExistingSvc.cls' },
+            { fileName: 'classes/BrandNewHelper.cls' },
+          ],
+          fileProperties: [
+            { type: 'ApexClass', fullName: 'ExistingSvc' },
+            { type: 'ApexClass', fullName: 'BrandNewHelper' },
+          ],
+          messages: [],
+          totalBytes: 300,
+        }),
+        startDeployFn: async () => ({ asyncProcessId: '0AfVALBK1', done: false }),
+        checkDeployStatusFn: async () => ({
+          id: '0AfVALBK1',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 2,
+          numberComponentErrors: 0,
+          numberTestsTotal: 0,
+          numberTestsCompleted: 0,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
 
     let capturedRollbackZip = null;
     const deployedJob = await startValidationOrDeployment(
@@ -1324,6 +1417,46 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
     ]);
 
     // --- Fix 2: Backup records existing vs new child components & stops deployment if backup fails ---
+    await startValidationOrDeployment(
+      {
+        deploymentName: 'Validate Tier Child Field',
+        sourceOrgId: src.id,
+        targetOrgId: tgt.id,
+        operationType: 'validation',
+        checkOnly: true,
+        components: [{ metadataType: 'CustomField', fullName: 'Account.Customer_Tier__c' }],
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://src.my.salesforce.com', accessToken: 'tok' }),
+        retrieveZipFn: async () => ({
+          zipFileBase64: 'SRC_OK',
+          fileProperties: [{ type: 'CustomObject', fullName: 'Account' }],
+          files: [{ fileName: 'objects/Account.object', content: accountObjectXml }],
+          messages: [],
+          totalBytes: 200,
+        }),
+        startDeployFn: async () => ({ asyncProcessId: '0AfVALTIER1', done: false }),
+        checkDeployStatusFn: async () => ({
+          id: '0AfVALTIER1',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 1,
+          numberComponentErrors: 0,
+          numberTestsTotal: 0,
+          numberTestsCompleted: 0,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
+
     let startDeployCalledOnBackupFail = false;
     const failedBackupJob = await startValidationOrDeployment(
       {
@@ -1369,6 +1502,55 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
     assert.equal(startDeployCalledOnBackupFail, false);
     assert.equal(failedBackupJob.status, 'Failed');
     assert.match(failedBackupJob.errorMessage, /backup retrieval failed/i);
+
+    // Validate child backup components first
+    await startValidationOrDeployment(
+      {
+        deploymentName: 'Validate Both Child Fields',
+        sourceOrgId: src.id,
+        targetOrgId: tgt.id,
+        operationType: 'validation',
+        checkOnly: true,
+        components: [
+          { metadataType: 'CustomField', fullName: 'Account.Customer_Tier__c' },
+          { metadataType: 'CustomField', fullName: 'Account.New_Field__c' },
+        ],
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://src.my.salesforce.com', accessToken: 'tok' }),
+        retrieveZipFn: async () => ({
+          zipFileBase64: 'SRC_BOTH_FIELDS',
+          fileProperties: [{ type: 'CustomObject', fullName: 'Account' }],
+          files: [
+            {
+              fileName: 'objects/Account.object',
+              content: `<CustomObject><fields><fullName>Customer_Tier__c</fullName></fields><fields><fullName>New_Field__c</fullName></fields></CustomObject>`,
+            },
+          ],
+          messages: [],
+          totalBytes: 300,
+        }),
+        startDeployFn: async () => ({ asyncProcessId: '0AfVALBOTH1', done: false }),
+        checkDeployStatusFn: async () => ({
+          id: '0AfVALBOTH1',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 2,
+          numberComponentErrors: 0,
+          numberTestsTotal: 0,
+          numberTestsCompleted: 0,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
 
     // Partial target backup classifies CustomField present in target Account.object XML as existing and missing field as new
     const childBackupDeploy = await startValidationOrDeployment(
@@ -1645,12 +1827,44 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
       (err) => err.code === 'CRITICAL_RISK_BLOCKED'
     );
 
-    // Valid client ZIP to Sandbox derives components AND captures pre-deploy target backup!
+    // Valid client ZIP to Sandbox must first be validated, then derives components & captures pre-deploy target backup!
     const validClientZip = await createValidZipBase64({
       apiVersion: '65.0',
       types: [{ name: 'ApexClass', members: ['ZipDerivedClass'] }],
       files: { 'classes/ZipDerivedClass.cls': 'public class ZipDerivedClass {}' },
     });
+    await startValidationOrDeployment(
+      {
+        deploymentName: 'Valid Client ZIP Validation',
+        sourceOrgId: src.id,
+        targetOrgId: tgt.id,
+        operationType: 'validation',
+        checkOnly: true,
+        zipFileBase64: validClientZip,
+        waitForCompletion: true,
+      },
+      {
+        authRunner: async (_orgId, fn) =>
+          fn({ instanceUrl: 'https://tgt.my.salesforce.com', accessToken: 'tok' }),
+        startDeployFn: async () => ({ asyncProcessId: '0AfVALZIPSNDX', done: false }),
+        checkDeployStatusFn: async () => ({
+          id: '0AfVALZIPSNDX',
+          done: true,
+          status: 'Succeeded',
+          success: true,
+          numberComponentsDeployed: 1,
+          numberComponentErrors: 0,
+          numberTestsTotal: 0,
+          numberTestsCompleted: 0,
+          numberTestErrors: 0,
+          componentSuccesses: [],
+          componentFailures: [],
+          testFailures: [],
+          codeCoverageWarnings: [],
+        }),
+        pollIntervalMs: 1,
+      }
+    );
     let backupRequestedForDerived = false;
     const clientZipDeploy = await startValidationOrDeployment(
       {

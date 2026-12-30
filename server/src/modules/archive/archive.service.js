@@ -273,50 +273,22 @@ export async function getArchiveDownloadInfo(archiveId) {
  * Resets deployment history cleanly after creating and cryptographically verifying
  * a complete archive ZIP outside the install directory.
  */
-export async function resetDeploymentHistory(
-  body = {},
-  { verifyArchiveFn = verifyArchiveZipBuffer } = {}
-) {
-  const secStatus = getDeploymentSecurityStatus();
-  if (!secStatus.hasPassword) {
-    throw new AppError(
-      'Set a deployment password before resetting deployment history.',
-      400,
-      'DEPLOY_PASSWORD_SETUP_REQUIRED'
-    );
-  }
-
-  const actor = body.actor || 'Deploy Studio User';
-  verifyDeploymentPassword(body.password, { actor });
-
-  if (String(body.confirmText || '').trim() !== 'RESET HISTORY') {
-    throw new AppError(
-      'Typed confirmation failed. Enter "RESET HISTORY" exactly to proceed.',
-      400,
-      'RESET_CONFIRMATION_REQUIRED'
-    );
-  }
-
+async function buildAndVerifyArchiveArtifact({
+  basePrefix = 'DeployStudio_Archive',
+  configuredDirOverride = null,
+  verifyArchiveFn = verifyArchiveZipBuffer,
+} = {}) {
   const db = getDatabase();
-  const blockingRow = db
-    .prepare(
-      "SELECT COUNT(*) AS cnt FROM deployment_jobs WHERE status IN ('Running', 'Cancelling', 'Unknown')"
-    )
-    .get();
-  if (Number(blockingRow?.cnt || 0) > 0) {
-    throw new AppError(
-      'Cannot reset deployment history while jobs are Running, Cancelling, or Unknown.',
-      409,
-      'ACTIVE_JOBS_BLOCK_RESET'
-    );
-  }
-
   const rawSettings = await getWorkspaceSettingsRaw();
-  const archiveDir = resolveEffectiveArchiveDirectory(rawSettings.archiveDirectory);
+  const candidateDir =
+    configuredDirOverride && String(configuredDirOverride).trim()
+      ? String(configuredDirOverride).trim()
+      : rawSettings.archiveDirectory;
+  const archiveDir = resolveEffectiveArchiveDirectory(candidateDir);
   const stamp = formatArchiveTimestamp(new Date());
   const { fileName, fullPath } = reserveNonOverwritingArchivePath(
     archiveDir,
-    `DeployStudio_Archive_${stamp}`
+    `${basePrefix}_${stamp}`
   );
   const tempPath = `${fullPath}.tmp-${crypto.randomUUID()}`;
 
@@ -360,11 +332,9 @@ export async function resetDeploymentHistory(
       };
     };
 
-    // 1. report.xlsx
     const reportBuffer = await generateDeploymentWorkbookBuffer(jobs);
     addFileWithChecksum('report.xlsx', reportBuffer);
 
-    // 2. One folder per backup: <date>_<title>_<targetOrg>_<jobId>
     const usedFolders = new Set();
     for (const bk of backupRows) {
       const job = jobById.get(bk.job_id) || null;
@@ -394,7 +364,6 @@ export async function resetDeploymentHistory(
       const existingComponents = parseJsonSafe(bk.existing_components_json, []);
       const missingOnTarget = parseJsonSafe(bk.missing_on_target_json, []);
 
-      // backup.zip
       let backupZipBuffer;
       if (bk.backup_zip_base64) {
         backupZipBuffer = Buffer.from(bk.backup_zip_base64, 'base64');
@@ -403,16 +372,12 @@ export async function resetDeploymentHistory(
         const emptyPkgXml = generatePackageXml({
           components: [{ metadataType: 'ApexClass', fullName: '_NoExistingComponents' }],
           apiVersion: bk.api_version,
-        }).packageXml.replace(
-          /<types>[\s\S]*?<\/types>\s*/,
-          ''
-        );
+        }).packageXml.replace(/<types>[\s\S]*?<\/types>\s*/, '');
         emptyZip.file('package.xml', emptyPkgXml);
         backupZipBuffer = await emptyZip.generateAsync({ type: 'nodebuffer' });
       }
       addFileWithChecksum(`${folderName}/backup.zip`, backupZipBuffer);
 
-      // package.xml
       const manifestComponents =
         existingComponents.length > 0
           ? existingComponents
@@ -428,7 +393,6 @@ export async function resetDeploymentHistory(
           : `<?xml version="1.0" encoding="UTF-8"?>\n<Package xmlns="http://soap.sforce.com/2006/04/metadata">\n    <version>${bk.api_version}</version>\n</Package>\n`;
       addFileWithChecksum(`${folderName}/package.xml`, packageXmlText);
 
-      // Sanitized details.json (no tokens, passwords, or recovery codes)
       const createdFromSuccesses = (job?.details?.componentSuccesses || [])
         .filter((c) => c?.created && c?.componentType && c?.fullName)
         .map((c) => ({ metadataType: c.componentType, fullName: c.fullName }));
@@ -505,16 +469,154 @@ export async function resetDeploymentHistory(
       compression: 'DEFLATE',
     });
 
-    // Write temp and atomically place as never-overwritten archive path
     fs.writeFileSync(tempPath, zipBuffer, { flag: 'wx' });
     fs.renameSync(tempPath, fullPath);
 
-    // Reopen from disk and verify checksums + structure BEFORE deleting anything
     const reopenedBuffer = fs.readFileSync(fullPath);
     const verified = await verifyArchiveFn(reopenedBuffer);
     const verifiedAt = new Date().toISOString();
 
-    // One atomic transaction deletes history, events, backup records, password, and recovery codes
+    return {
+      archiveId,
+      fileName,
+      fullPath,
+      archiveDir,
+      verified,
+      verifiedAt,
+      createdAt,
+      sizeBytes: reopenedBuffer.byteLength,
+      jobsCount: jobs.length,
+      backupsCount: backupRows.length,
+    };
+  } catch (err) {
+    try {
+      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+    } catch {
+      // Ignore cleanup error
+    }
+    try {
+      if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+    } catch {
+      // Ignore cleanup error
+    }
+    throw err;
+  }
+}
+
+export async function prepareBackupArchiveBeforeReset(
+  body = {},
+  { verifyArchiveFn = verifyArchiveZipBuffer } = {}
+) {
+  const actor = body.actor || 'Deploy Studio User';
+  const db = getDatabase();
+  const artifact = await buildAndVerifyArchiveArtifact({
+    basePrefix: 'DeployStudio_Backup',
+    configuredDirOverride: body.archiveDir || null,
+    verifyArchiveFn,
+  });
+
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      `INSERT INTO deployment_archives (
+        archive_id, file_name, archive_path, archive_dir, manifest_sha256,
+        job_count, backup_count, size_bytes, verified_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      artifact.archiveId,
+      artifact.fileName,
+      artifact.fullPath,
+      artifact.archiveDir,
+      artifact.verified.manifestSha256,
+      artifact.jobsCount,
+      artifact.backupsCount,
+      artifact.sizeBytes,
+      artifact.verifiedAt,
+      artifact.createdAt
+    );
+
+    db.prepare(
+      `INSERT INTO security_audit_log (id, event_type, outcome, actor, details_json, created_at)
+       VALUES (?, 'BACKUP_EXPORTED', 'Success', ?, ?, ?)`
+    ).run(
+      `aud-${crypto.randomUUID()}`,
+      actor,
+      JSON.stringify({
+        archiveId: artifact.archiveId,
+        fileName: artifact.fileName,
+        jobCount: artifact.jobsCount,
+        backupCount: artifact.backupsCount,
+      }),
+      artifact.verifiedAt
+    );
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return {
+    archive: mapArchiveRow(
+      db
+        .prepare('SELECT * FROM deployment_archives WHERE archive_id = ?')
+        .get(artifact.archiveId)
+    ),
+  };
+}
+
+/**
+ * Reset History (Items 10-14):
+ * 1. Verify password & typed "RESET HISTORY" (require setup first if none exists).
+ * 2. Block while any job is Running, Cancelling, or Unknown.
+ * 3. Create verified DeployStudio_Archive_<stamp>.zip outside install folder.
+ * 4. Reopen and verify ZIP & SHA-256 checksums before deleting anything.
+ * 5. Atomically delete history, events, backup records, password, and recovery codes.
+ */
+export async function resetDeploymentHistory(
+  body = {},
+  { verifyArchiveFn = verifyArchiveZipBuffer } = {}
+) {
+  const secStatus = getDeploymentSecurityStatus();
+  if (!secStatus.hasPassword) {
+    throw new AppError(
+      'Set a deployment password before resetting deployment history.',
+      400,
+      'DEPLOY_PASSWORD_SETUP_REQUIRED'
+    );
+  }
+
+  const actor = body.actor || 'Deploy Studio User';
+  verifyDeploymentPassword(body.password, { actor });
+
+  if (String(body.confirmText || '').trim() !== 'RESET HISTORY') {
+    throw new AppError(
+      'Typed confirmation failed. Enter "RESET HISTORY" exactly to proceed.',
+      400,
+      'RESET_CONFIRMATION_REQUIRED'
+    );
+  }
+
+  const db = getDatabase();
+  const blockingRow = db
+    .prepare(
+      "SELECT COUNT(*) AS cnt FROM deployment_jobs WHERE status IN ('Running', 'Cancelling', 'Unknown')"
+    )
+    .get();
+  if (Number(blockingRow?.cnt || 0) > 0) {
+    throw new AppError(
+      'Cannot reset deployment history while jobs are Running, Cancelling, or Unknown.',
+      409,
+      'ACTIVE_JOBS_BLOCK_RESET'
+    );
+  }
+
+  try {
+    const artifact = await buildAndVerifyArchiveArtifact({
+      basePrefix: 'DeployStudio_Archive',
+      configuredDirOverride: body.archiveDir || null,
+      verifyArchiveFn,
+    });
+
     db.exec('BEGIN');
     try {
       db.prepare(
@@ -523,16 +625,16 @@ export async function resetDeploymentHistory(
           job_count, backup_count, size_bytes, verified_at, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
-        archiveId,
-        fileName,
-        fullPath,
-        archiveDir,
-        verified.manifestSha256,
-        jobs.length,
-        backupRows.length,
-        reopenedBuffer.byteLength,
-        verifiedAt,
-        createdAt
+        artifact.archiveId,
+        artifact.fileName,
+        artifact.fullPath,
+        artifact.archiveDir,
+        artifact.verified.manifestSha256,
+        artifact.jobsCount,
+        artifact.backupsCount,
+        artifact.sizeBytes,
+        artifact.verifiedAt,
+        artifact.createdAt
       );
 
       db.prepare('DELETE FROM deployment_events').run();
@@ -548,12 +650,12 @@ export async function resetDeploymentHistory(
         `aud-${crypto.randomUUID()}`,
         actor,
         JSON.stringify({
-          archiveId,
-          fileName,
-          deletedJobs: jobs.length,
-          deletedBackups: backupRows.length,
+          archiveId: artifact.archiveId,
+          fileName: artifact.fileName,
+          deletedJobs: artifact.jobsCount,
+          deletedBackups: artifact.backupsCount,
         }),
-        verifiedAt
+        artifact.verifiedAt
       );
 
       db.exec('COMMIT');
@@ -566,24 +668,13 @@ export async function resetDeploymentHistory(
       archive: mapArchiveRow(
         db
           .prepare('SELECT * FROM deployment_archives WHERE archive_id = ?')
-          .get(archiveId)
+          .get(artifact.archiveId)
       ),
-      deletedJobs: jobs.length,
-      deletedBackups: backupRows.length,
+      deletedJobs: artifact.jobsCount,
+      deletedBackups: artifact.backupsCount,
       passwordCleared: true,
     };
   } catch (err) {
-    // Clean up unverified temp/output file and preserve all database state
-    try {
-      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
-    } catch {
-      // Ignore cleanup error
-    }
-    try {
-      if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
-    } catch {
-      // Ignore cleanup error
-    }
     appendSecurityAuditLog({
       eventType: 'HISTORY_RESET',
       outcome: 'Failure',

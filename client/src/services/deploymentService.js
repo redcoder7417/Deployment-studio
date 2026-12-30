@@ -3,6 +3,11 @@ import api from './api';
 const DEPLOY_TIMEOUT = 300000;
 
 const deploymentService = {
+  async checkValidationStatus(payload) {
+    const response = await api.post('/deployments/validation-status', payload);
+    return response.data;
+  },
+
   async startJob(payload, options = {}) {
     const response = await api.post('/deployments', payload, {
       timeout: DEPLOY_TIMEOUT,

@@ -31,6 +31,7 @@ vi.mock('../services/riskService', () => ({
 }));
 vi.mock('../services/deploymentService', () => ({
   default: {
+    checkValidationStatus: vi.fn(),
     startJob: vi.fn(),
     listJobs: vi.fn(),
     getJob: vi.fn(),
@@ -64,6 +65,7 @@ vi.mock('../services/securityService', () => ({
 vi.mock('../services/archiveService', () => ({
   default: {
     listArchives: vi.fn(),
+    prepareBackupArchive: vi.fn(),
     resetHistory: vi.fn(),
     inspectArchive: vi.fn(),
     inspectUploadedArchive: vi.fn(),
@@ -159,6 +161,16 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
         archiveDirectory: 'C:\\Users\\Test\\DeployStudioArchives',
         configuredArchiveDirectory: '',
         archives: [],
+      },
+    });
+    deploymentService.checkValidationStatus.mockResolvedValue({
+      data: {
+        validated: true,
+        validationJob: {
+          jobId: 'job-val-match',
+          deploymentName: 'Release Core (Validation)',
+          completedAt: '2026-12-30T10:00:00.000Z',
+        },
       },
     });
   });
@@ -820,12 +832,17 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
     await user.click(screen.getByRole('button', { name: /I Saved These Codes — Continue/i }));
 
     expect(await screen.findByText('Archive & Reset Deployment History')).toBeInTheDocument();
+    expect(screen.getByText(/Before Resetting History — Store Backup Archive ZIP\?/i)).toBeInTheDocument();
+    await user.click(
+      screen.getByRole('checkbox', { name: /Yes, store and SHA-256 verify/i })
+    );
     await user.type(screen.getByLabelText(/Type RESET HISTORY to confirm/i), 'RESET HISTORY');
     await user.click(screen.getByRole('button', { name: /Archive & Reset History/i }));
     await waitFor(() => {
       expect(archiveService.resetHistory).toHaveBeenCalledWith({
         password: 'RecoveredPass99',
         confirmText: 'RESET HISTORY',
+        archiveDir: 'C:\\Users\\Test\\DeployStudioArchives',
       });
     });
 
@@ -848,5 +865,18 @@ describe('DS-011 through DS-020 Release, Tracking, AI & Settings Pages', () => {
         })
       );
     });
+  });
+
+  it('DeploymentsPage blocks unvalidated packages from being deployed', async () => {
+    deploymentService.checkValidationStatus.mockResolvedValue({
+      data: { validated: false, validationJob: null },
+    });
+
+    renderWithApp(<DeploymentsPage />);
+
+    expect(
+      await screen.findByText(/Deployments can only be processed for validated packages/i)
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Deploy Package/i })).toBeDisabled();
   });
 });

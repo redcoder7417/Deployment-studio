@@ -855,7 +855,7 @@ async function executeDeploymentLifecycle({
       });
       await updateDeploymentJob(jobId, { contentHash: retrievedContentHash });
 
-      if (!checkOnly && isProdTarget && requireValidationBeforeProd) {
+      if (!checkOnly) {
         const contentMatchedValidation = await findSucceededValidationForPackage({
           targetOrgId,
           packageHash,
@@ -864,9 +864,11 @@ async function executeDeploymentLifecycle({
         });
         if (!contentMatchedValidation) {
           throw new AppError(
-            'Production deployment blocked: retrieved file contents do not match any prior succeeded check-only validation. Re-run check-only validation before deploying.',
+            isProdTarget
+              ? 'Production deployment blocked: retrieved file contents do not match any prior succeeded check-only validation. Re-run check-only validation before deploying.'
+              : 'Deployment blocked: retrieved file contents do not match any prior succeeded check-only validation. Deployments can only be processed for validated packages.',
             400,
-            'PROD_VALIDATION_REQUIRED'
+            isProdTarget ? 'PROD_VALIDATION_REQUIRED' : 'VALIDATION_REQUIRED'
           );
         }
       }
@@ -1195,6 +1197,83 @@ async function enforceProductionGuardrails({
   };
 }
 
+export async function checkPackageValidationStatus(body = {}) {
+  const {
+    sourceOrgId,
+    targetOrgId,
+    packageId = null,
+    components: rawComponents = null,
+    apiVersion = null,
+    zipFileBase64 = null,
+  } = body;
+
+  if (!targetOrgId) {
+    throw new AppError('targetOrgId is required.', 400, 'VALIDATION_ERROR');
+  }
+
+  const targetOrg = await findOrganizationByIdRaw(targetOrgId);
+  if (!targetOrg) {
+    throw new AppError('Target organization not found.', 404, 'TARGET_ORG_NOT_FOUND');
+  }
+
+  const workspaceSettings = await getWorkspaceSettingsRaw();
+  let effectiveApiVersion = String(
+    apiVersion || targetOrg.effectiveApiVersion || workspaceSettings.defaultApiVersion || env.sfApiVersion
+  );
+  let components = Array.isArray(rawComponents) ? rawComponents : [];
+
+  if (packageId) {
+    const pkg = await getPackageById(packageId);
+    if (pkg) {
+      effectiveApiVersion = String(apiVersion || pkg.apiVersion || effectiveApiVersion);
+      components = pkg.components || [];
+    }
+  } else if (sourceOrgId && components.length === 0 && !zipFileBase64) {
+    return {
+      validated: false,
+      validationJob: null,
+      targetOrg: { id: targetOrg.id, name: targetOrg.name, environmentType: targetOrg.environmentType },
+    };
+  }
+
+  let clientZipContentHash = null;
+  if (zipFileBase64) {
+    const inspectedClientZip = await inspectAndDeriveClientZip(zipFileBase64);
+    components = inspectedClientZip.components;
+    if (inspectedClientZip.apiVersion) {
+      effectiveApiVersion = String(inspectedClientZip.apiVersion);
+    }
+    clientZipContentHash = computeRetrievedFilesHash({
+      files: inspectedClientZip.files,
+      zipFileBase64,
+      apiVersion: effectiveApiVersion,
+      components,
+    });
+  }
+
+  const packageHash = computePackageContentHash({
+    components,
+    apiVersion: effectiveApiVersion,
+  });
+
+  const matchedValidation = await findSucceededValidationForPackage({
+    targetOrgId,
+    packageHash,
+    contentHash: clientZipContentHash,
+    requireContentMatch: Boolean(clientZipContentHash),
+  });
+
+  return {
+    validated: Boolean(matchedValidation),
+    validationJob: matchedValidation || null,
+    targetOrg: {
+      id: targetOrg.id,
+      name: targetOrg.name,
+      environmentType: targetOrg.environmentType,
+    },
+  };
+}
+
 /**
  * Initiates a Salesforce check-only Validation (DS-012) or Deployment (DS-013).
  */
@@ -1381,11 +1460,7 @@ export async function startValidationOrDeployment(
       })
     : null;
 
-  if (
-    !checkOnly &&
-    targetOrg.environmentType === 'Production' &&
-    workspaceSettings.requireValidationBeforeProd
-  ) {
+  if (!checkOnly) {
     const matchedValidation = await findSucceededValidationForPackage({
       targetOrgId,
       packageHash,
@@ -1393,10 +1468,13 @@ export async function startValidationOrDeployment(
       requireContentMatch: Boolean(clientZipContentHash),
     });
     if (!matchedValidation) {
+      const isProd = targetOrg.environmentType === 'Production';
       throw new AppError(
-        `Production deployment to "${targetOrg.name}" requires a prior successful check-only validation of the exact same package content (workspace policy: requireValidationBeforeProd).`,
+        isProd
+          ? `Production deployment to "${targetOrg.name}" requires a prior successful check-only validation of the exact same package content.`
+          : `Deployment to "${targetOrg.name}" can only be processed for validated packages. Run a check-only validation of the exact same package content first.`,
         400,
-        'PROD_VALIDATION_REQUIRED'
+        isProd ? 'PROD_VALIDATION_REQUIRED' : 'VALIDATION_REQUIRED'
       );
     }
   }

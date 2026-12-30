@@ -4,6 +4,7 @@ import {
   inspectArchiveHandler,
   inspectUploadedArchiveHandler,
   listArchivesHandler,
+  prepareBackupHandler,
   resetHistoryHandler,
   restoreFromArchiveHandler,
 } from './archive.controller.js';
@@ -11,6 +12,7 @@ import {
 const router = Router();
 
 router.get('/', listArchivesHandler);
+router.post('/prepare-backup', prepareBackupHandler);
 router.post('/reset-history', resetHistoryHandler);
 router.post('/inspect-upload', inspectUploadedArchiveHandler);
 router.post('/restore', restoreFromArchiveHandler);

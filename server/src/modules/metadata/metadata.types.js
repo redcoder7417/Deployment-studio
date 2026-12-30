@@ -1,4 +1,4 @@
-export const METADATA_CATALOG_VERSION = '2026-12-16-v2';
+export const METADATA_CATALOG_VERSION = '2026-12-30-v3';
 
 export const METADATA_CATEGORIES = [
   'Data Model & Schema',
@@ -92,6 +92,12 @@ export const SUPPORTED_METADATA_TYPES = [
   entry('MatchingRule', 'Matching Rules', 'Automation & Process Logic', { directoryName: 'matchingRules' }),
   entry('EntitlementProcess', 'Entitlement Processes', 'Automation & Process Logic', { directoryName: 'entitlementProcesses' }),
   entry('MilestoneType', 'Milestone Types', 'Automation & Process Logic', { directoryName: 'milestoneTypes' }),
+  entry('QueueRoutingConfig', 'Omni-Channel Queue Routing Configs', 'Automation & Process Logic', { directoryName: 'queueRoutingConfigs' }),
+  entry('ServiceChannel', 'Service Channels', 'Automation & Process Logic', { directoryName: 'serviceChannels' }),
+  entry('ServicePresenceStatus', 'Presence Statuses', 'Automation & Process Logic', { directoryName: 'servicePresenceStatuses' }),
+  entry('PresenceUserConfig', 'Presence Configurations', 'Automation & Process Logic', { directoryName: 'presenceUserConfigs' }),
+  entry('PresenceDeclineReason', 'Presence Decline Reasons', 'Automation & Process Logic', { directoryName: 'presenceDeclineReasons' }),
+  entry('Skill', 'Omni-Channel Skills', 'Automation & Process Logic', { directoryName: 'skills' }),
 
   // 3. Apex & Custom Code
   entry('ApexClass', 'Apex Classes', 'Apex & Custom Code', {

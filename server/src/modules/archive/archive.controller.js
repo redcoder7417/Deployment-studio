@@ -3,9 +3,19 @@ import {
   getArchiveDownloadInfo,
   inspectArchiveForRestore,
   listDeploymentArchives,
+  prepareBackupArchiveBeforeReset,
   resetDeploymentHistory,
   restoreBackupFromArchive,
 } from './archive.service.js';
+
+export async function prepareBackupHandler(req, res, next) {
+  try {
+    const data = await prepareBackupArchiveBeforeReset(req.body || {});
+    res.status(201).json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+}
 
 export async function listArchivesHandler(_req, res, next) {
   try {

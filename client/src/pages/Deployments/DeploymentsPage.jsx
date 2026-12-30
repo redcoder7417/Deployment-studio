@@ -67,6 +67,11 @@ export default function DeploymentsPage() {
 
   // Feature 3: Destructive Changes state
   const [deployMode, setDeployMode] = useState('standard'); // 'standard' | 'destructive'
+  const [validationCheck, setValidationCheck] = useState({
+    loading: false,
+    validated: false,
+    validationJob: null,
+  });
   const [destructiveInput, setDestructiveInput] = useState('');
   const [destructivePlacement, setDestructivePlacement] = useState('pre');
   const [purgeOnDelete, setPurgeOnDelete] = useState(false);
@@ -216,6 +221,68 @@ export default function DeploymentsPage() {
     return out;
   }, [destructiveInput]);
 
+  useEffect(() => {
+    if (
+      !backendConnected ||
+      deployMode !== 'standard' ||
+      !targetOrgId ||
+      (!usingDraft && !selectedSource) ||
+      (usingDraft && !hasDraft)
+    ) {
+      setValidationCheck({ loading: false, validated: false, validationJob: null });
+      return undefined;
+    }
+
+    let cancelled = false;
+    setValidationCheck((prev) => ({ ...prev, loading: true }));
+    const payload = {
+      sourceOrgId,
+      targetOrgId,
+      ...(usingDraft
+        ? {
+            apiVersion: packageDraft.apiVersion,
+            components: packageDraft.components.map((c) => ({
+              metadataType: c.metadataType,
+              fullName: c.fullName,
+            })),
+          }
+        : { packageId: selectedSource }),
+    };
+
+    const checker =
+      typeof deploymentService.checkValidationStatus === 'function'
+        ? deploymentService.checkValidationStatus(payload)
+        : Promise.resolve({ data: { validated: false, validationJob: null } });
+
+    checker
+      .then((res) => {
+        if (cancelled) return;
+        setValidationCheck({
+          loading: false,
+          validated: Boolean(res?.data?.validated),
+          validationJob: res?.data?.validationJob || null,
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setValidationCheck({ loading: false, validated: false, validationJob: null });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    backendConnected,
+    deployMode,
+    sourceOrgId,
+    targetOrgId,
+    usingDraft,
+    selectedSource,
+    hasDraft,
+    packageDraft.components,
+    packageDraft.apiVersion,
+  ]);
+
   const canDeploy =
     deploymentName.trim().length >= 2 &&
     (deployMode === 'destructive'
@@ -223,7 +290,8 @@ export default function DeploymentsPage() {
       : Boolean(sourceOrgId) &&
         Boolean(targetOrgId) &&
         sourceOrgId !== targetOrgId &&
-        ((usingDraft && hasDraft) || (!usingDraft && Boolean(selectedSource))));
+        ((usingDraft && hasDraft) || (!usingDraft && Boolean(selectedSource))) &&
+        validationCheck.validated);
 
   const handlePreviewDestructive = async () => {
     if (!targetOrgId || parsedDestructiveComponents.length === 0) return;
@@ -706,6 +774,56 @@ export default function DeploymentsPage() {
                 <span>Ignore Warnings</span>
               </label>
             </div>
+
+            {deployMode === 'standard' &&
+              targetOrgId &&
+              sourceOrgId !== targetOrgId &&
+              ((usingDraft && hasDraft) || (!usingDraft && Boolean(selectedSource))) && (
+                <div
+                  role="status"
+                  className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded border px-3 py-2 text-xs ${
+                    validationCheck.loading
+                      ? 'border-slate-200 bg-slate-50 text-slate-700'
+                      : validationCheck.validated
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : 'border-amber-300 bg-amber-50 text-amber-950'
+                  }`}
+                >
+                  {validationCheck.loading ? (
+                    <span>Checking prior Salesforce validation status for target org...</span>
+                  ) : validationCheck.validated ? (
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                      <span>
+                        Validated package ready:{' '}
+                        <strong>
+                          {validationCheck.validationJob?.deploymentName || 'Check-Only Validation'}
+                        </strong>
+                        {validationCheck.validationJob?.completedAt
+                          ? ` (${validationCheck.validationJob.completedAt.slice(0, 16).replace('T', ' ')})`
+                          : ''}
+                      </span>
+                    </span>
+                  ) : (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                        <span>
+                          Deployments can only be processed for validated packages. Run a Check-Only Validation against{' '}
+                          <strong>{targetOrg?.name || 'target org'}</strong> first.
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/risk-validation')}
+                        className="shrink-0 font-semibold text-[#004AC6] underline"
+                      >
+                        Go to Risk &amp; Validation →
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
 
             {isProdTarget && (
               <div className="mt-3 flex items-center gap-2 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">

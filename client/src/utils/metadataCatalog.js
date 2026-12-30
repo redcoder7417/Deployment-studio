@@ -50,6 +50,12 @@ export const FULL_METADATA_CATALOG = [
   { name: 'MatchingRule', label: 'Matching Rules', category: 'Automation & Process Logic' },
   { name: 'EntitlementProcess', label: 'Entitlement Processes', category: 'Automation & Process Logic' },
   { name: 'MilestoneType', label: 'Milestone Types', category: 'Automation & Process Logic' },
+  { name: 'QueueRoutingConfig', label: 'Omni-Channel Queue Routing Configs', category: 'Automation & Process Logic' },
+  { name: 'ServiceChannel', label: 'Service Channels', category: 'Automation & Process Logic' },
+  { name: 'ServicePresenceStatus', label: 'Presence Statuses', category: 'Automation & Process Logic' },
+  { name: 'PresenceUserConfig', label: 'Presence Configurations', category: 'Automation & Process Logic' },
+  { name: 'PresenceDeclineReason', label: 'Presence Decline Reasons', category: 'Automation & Process Logic' },
+  { name: 'Skill', label: 'Omni-Channel Skills', category: 'Automation & Process Logic' },
 
   // 3. Apex & Custom Code
   { name: 'ApexClass', label: 'Apex Classes', category: 'Apex & Custom Code', isCore: true },

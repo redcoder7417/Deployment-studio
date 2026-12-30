@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   FileCode2,
+  FileInput,
   FolderOpen,
   GitCompareArrows,
   History,
@@ -18,7 +19,6 @@ import {
   Save,
   ShieldCheck,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import packageService from '../../services/packageService';
@@ -124,6 +124,7 @@ export default function PackageBuilderPage() {
   const [pickerType, setPickerType] = useState('ApexClass');
   const [pickerSearch, setPickerSearch] = useState('');
   const [orgComponents, setOrgComponents] = useState([]);
+  const [orgMetadataTypes, setOrgMetadataTypes] = useState([]);
   const [orgLoading, setOrgLoading] = useState(false);
   const [orgSelectedNames, setOrgSelectedNames] = useState([]);
   const [pickerPage, setPickerPage] = useState(1);
@@ -158,6 +159,39 @@ export default function PackageBuilderPage() {
       setPickerOrgId(connectedOrgs[0].id);
     }
   }, [connectedOrgs, pickerOrgId]);
+
+  useEffect(() => {
+    if (!pickerOrgId || typeof metadataService.getMetadataTypes !== 'function') {
+      setOrgMetadataTypes([]);
+      return undefined;
+    }
+    let cancelled = false;
+    Promise.resolve(metadataService.getMetadataTypes(pickerOrgId))
+      .then((res) => {
+        if (cancelled) return;
+        const typesList = Array.isArray(res?.data) ? res.data : [];
+        setOrgMetadataTypes(typesList);
+      })
+      .catch(() => {
+        if (!cancelled) setOrgMetadataTypes([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pickerOrgId]);
+
+  const effectiveCatalogTypes = useMemo(() => {
+    if (!orgMetadataTypes.length) return FULL_METADATA_CATALOG;
+    const byName = new Map(FULL_METADATA_CATALOG.map((item) => [item.name, item]));
+    const merged = [...FULL_METADATA_CATALOG];
+    for (const t of orgMetadataTypes) {
+      if (t?.name && !byName.has(t.name)) {
+        merged.push(t);
+        byName.set(t.name, t);
+      }
+    }
+    return merged;
+  }, [orgMetadataTypes]);
 
   useEffect(() => {
     if (sourceTab !== 'comparison') return;
@@ -240,11 +274,48 @@ export default function PackageBuilderPage() {
     }
   };
 
+  const packageComponentKeySet = useMemo(
+    () =>
+      new Set(
+        packageDraft.components.map(
+          (c) => `${c.metadataType}::${String(c.fullName || '').toLowerCase()}`
+        )
+      ),
+    [packageDraft.components]
+  );
+
+  // Exclude components already in Package Contents from the add picker
+  const availableOrgComponents = useMemo(
+    () =>
+      orgComponents.filter(
+        (c) =>
+          !packageComponentKeySet.has(
+            `${pickerType}::${String(c.fullName || '').toLowerCase()}`
+          )
+      ),
+    [orgComponents, packageComponentKeySet, pickerType]
+  );
+
+  const alreadyInPackageCount = orgComponents.length - availableOrgComponents.length;
+
+  useEffect(() => {
+    setOrgSelectedNames((prev) =>
+      prev.filter(
+        (name) =>
+          !packageComponentKeySet.has(
+            `${pickerType}::${String(name || '').toLowerCase()}`
+          )
+      )
+    );
+  }, [packageComponentKeySet, pickerType]);
+
   const filteredOrgComponents = useMemo(() => {
     const q = pickerSearch.trim().toLowerCase();
-    if (!q) return orgComponents;
-    return orgComponents.filter((c) => c.fullName.toLowerCase().includes(q));
-  }, [orgComponents, pickerSearch]);
+    if (!q) return availableOrgComponents;
+    return availableOrgComponents.filter((c) =>
+      c.fullName.toLowerCase().includes(q)
+    );
+  }, [availableOrgComponents, pickerSearch]);
 
   const PICKER_PAGE_SIZE = 100;
   const pickerTotalPages = Math.max(
@@ -503,8 +574,8 @@ export default function PackageBuilderPage() {
           packageDraft.packageId
             ? `${packageDraft.name} • v${packageDraft.currentVersion}`
             : packageDraft.name
-              ? `${packageDraft.name} • ${packageDraft.components.length} Components`
-              : `${packageDraft.components.length} Components`
+              ? `${packageDraft.name} • ${packageDraft.components.length} ${packageDraft.components.length === 1 ? 'Component' : 'Components'}`
+              : `${packageDraft.components.length} ${packageDraft.components.length === 1 ? 'Component' : 'Components'}`
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -521,7 +592,7 @@ export default function PackageBuilderPage() {
               onClick={() => setImportModalOpen(true)}
               className="stitch-btn-secondary"
             >
-              <Upload className="h-4 w-4 text-[#434655]" aria-hidden="true" />
+              <FileInput className="h-4 w-4 text-[#434655]" aria-hidden="true" />
               Import XML
             </button>
             {packageDraft.packageId && (
@@ -741,7 +812,7 @@ export default function PackageBuilderPage() {
                     label="Metadata Type"
                     value={pickerType}
                     onChange={setPickerType}
-                    types={FULL_METADATA_CATALOG}
+                    types={effectiveCatalogTypes}
                   />
                 </div>
                 <div className="md:col-span-3">
@@ -774,6 +845,12 @@ export default function PackageBuilderPage() {
                 </div>
               </div>
 
+              {orgComponents.length > 0 && availableOrgComponents.length === 0 && (
+                <div className="rounded border border-[#E2E8F0] bg-slate-50 px-3 py-3 text-xs text-slate-600">
+                  All {orgComponents.length} loaded {pickerType} component(s) are already in Package Contents.
+                </div>
+              )}
+
               {filteredOrgComponents.length > 0 && (
                 <div className="rounded border border-[#E2E8F0]">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-slate-50 px-3 py-2 text-xs">
@@ -781,7 +858,10 @@ export default function PackageBuilderPage() {
                       <strong className="text-slate-900">
                         {filteredOrgComponents.length}
                       </strong>{' '}
-                      {pickerType} component(s) loaded
+                      {pickerType} component(s) available
+                      {alreadyInPackageCount > 0
+                        ? ` (${alreadyInPackageCount} already in package hidden)`
+                        : ''}
                     </span>
                     <div className="flex items-center gap-2">
                       {orgSelectedNames.length > 0 && (
@@ -934,7 +1014,7 @@ export default function PackageBuilderPage() {
                   label="Metadata Type"
                   value={manualType}
                   onChange={setManualType}
-                  types={FULL_METADATA_CATALOG}
+                  types={effectiveCatalogTypes}
                 />
               </div>
               <div className="md:col-span-7">

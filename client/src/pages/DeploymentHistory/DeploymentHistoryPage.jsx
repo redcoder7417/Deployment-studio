@@ -51,6 +51,11 @@ export default function DeploymentHistoryPage() {
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [resetPassword, setResetPassword] = useState('');
   const [resetConfirmText, setResetConfirmText] = useState('');
+  const [resetArchiveDir, setResetArchiveDir] = useState('');
+  const [confirmStoreBackup, setConfirmStoreBackup] = useState(false);
+  const [downloadCopyAfterReset, setDownloadCopyAfterReset] = useState(true);
+  const [backingUpBeforeReset, setBackingUpBeforeReset] = useState(false);
+  const [preResetBackupNotice, setPreResetBackupNotice] = useState(null);
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState('');
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
@@ -140,6 +145,10 @@ export default function DeploymentHistoryPage() {
     setResetError('');
     setResetPassword('');
     setResetConfirmText('');
+    setResetArchiveDir(archiveDirectory || '');
+    setConfirmStoreBackup(false);
+    setDownloadCopyAfterReset(true);
+    setPreResetBackupNotice(null);
     let currentStatus = securityStatus;
     try {
       const res = await securityService.getStatus();
@@ -157,9 +166,55 @@ export default function DeploymentHistoryPage() {
     setResetModalOpen(true);
   };
 
+  const handleChooseResetArchiveFolder = async () => {
+    if (typeof window.deployStudioDesktop?.selectArchiveFolder !== 'function') return;
+    try {
+      const res = await window.deployStudioDesktop.selectArchiveFolder(
+        resetArchiveDir || archiveDirectory || ''
+      );
+      if (!res?.canceled && res?.folderPath) {
+        setResetArchiveDir(res.folderPath);
+        setResetError('');
+      }
+    } catch {
+      // Ignore canceled dialog
+    }
+  };
+
+  const handleDownloadBackupZipBeforeReset = async () => {
+    setBackingUpBeforeReset(true);
+    setResetError('');
+    try {
+      const res = await archiveService.prepareBackupArchive({
+        archiveDir: resetArchiveDir.trim() || null,
+      });
+      const createdArchive = res?.data?.archive;
+      if (createdArchive) {
+        await handleDownloadArchive(createdArchive);
+        setPreResetBackupNotice(
+          `Verified backup ZIP stored & downloaded: ${createdArchive.fileName}`
+        );
+        setConfirmStoreBackup(true);
+        await loadAll();
+      }
+    } catch (err) {
+      setResetError(
+        err.response?.data?.message ||
+          err.message ||
+          'Failed to create backup ZIP before reset.'
+      );
+    } finally {
+      setBackingUpBeforeReset(false);
+    }
+  };
+
   const handleSubmitResetHistory = async (e) => {
     e.preventDefault();
     setResetError('');
+    if (!confirmStoreBackup) {
+      setResetError('Confirm storing a verified backup archive ZIP before resetting history.');
+      return;
+    }
     if (!resetPassword) {
       setResetError('Enter your deployment password.');
       return;
@@ -174,8 +229,12 @@ export default function DeploymentHistoryPage() {
       const res = await archiveService.resetHistory({
         password: resetPassword,
         confirmText: resetConfirmText.trim(),
+        archiveDir: resetArchiveDir.trim() || null,
       });
       const createdArchive = res?.data?.archive || null;
+      if (downloadCopyAfterReset && createdArchive?.archiveId) {
+        await handleDownloadArchive(createdArchive).catch(() => {});
+      }
       setResetModalOpen(false);
       setResetPassword('');
       setResetConfirmText('');
@@ -764,15 +823,84 @@ export default function DeploymentHistoryPage() {
         isOpen={resetModalOpen}
         onClose={() => setResetModalOpen(false)}
         title="Archive & Reset Deployment History"
-        subtitle="Exports verified archive ZIP outside install folder, then wipes history, events, backups, password, and recovery codes."
+        subtitle="Store a verified backup ZIP archive first, then wipe history, events, backups, password, and recovery codes."
         maxWidth="max-w-lg"
       >
         <form onSubmit={handleSubmitResetHistory} className="space-y-4 text-xs">
-          <div className="rounded border border-amber-200 bg-amber-50 p-3 text-amber-900">
-            Deploy Studio will first build and SHA-256 verify{' '}
-            <code className="font-mono">DeployStudio_Archive_*.zip</code> in{' '}
-            <code className="font-mono">{archiveDirectory || 'the archive directory'}</code>.
-            If verification fails, nothing is deleted. Orgs, packages, settings, archives, and the security audit log remain intact.
+          <div className="space-y-2.5 rounded border border-blue-200 bg-blue-50/70 p-3 text-slate-800">
+            <div className="font-semibold text-slate-900">
+              Before Resetting History — Store Backup Archive ZIP?
+            </div>
+            <p className="text-[11px] text-slate-600">
+              Choose where to store the SHA-256 verified backup archive (outside the install folder). You can also download a backup ZIP copy before wiping history.
+            </p>
+            <div>
+              <label htmlFor="reset-archive-dir" className="mb-1 block font-medium text-slate-700">
+                Backup ZIP Storage Folder
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="reset-archive-dir"
+                  type="text"
+                  value={resetArchiveDir}
+                  onChange={(e) => setResetArchiveDir(e.target.value)}
+                  placeholder={archiveDirectory || 'Default archive directory'}
+                  className="h-8.5 flex-1 rounded border border-[#E2E8F0] bg-white px-2.5 font-mono text-[11px] text-slate-800"
+                />
+                {typeof window !== 'undefined' &&
+                  typeof window.deployStudioDesktop?.selectArchiveFolder === 'function' && (
+                    <button
+                      type="button"
+                      onClick={handleChooseResetArchiveFolder}
+                      className="inline-flex h-8.5 items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      Browse...
+                    </button>
+                  )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <button
+                type="button"
+                disabled={backingUpBeforeReset}
+                onClick={handleDownloadBackupZipBeforeReset}
+                className="inline-flex items-center gap-1.5 rounded border border-[#2563EB]/40 bg-white px-3 py-1.5 text-xs font-medium text-[#004AC6] hover:bg-blue-50 disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {backingUpBeforeReset
+                  ? 'Saving Backup ZIP...'
+                  : 'Save & Download Backup ZIP First'}
+              </button>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={downloadCopyAfterReset}
+                  onChange={(e) => setDownloadCopyAfterReset(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-[#2563EB]"
+                />
+                <span>Download copy after reset</span>
+              </label>
+            </div>
+
+            {preResetBackupNotice && (
+              <div className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-medium text-emerald-800">
+                {preResetBackupNotice}
+              </div>
+            )}
+
+            <label className="flex cursor-pointer items-start gap-2 rounded border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-950">
+              <input
+                type="checkbox"
+                checked={confirmStoreBackup}
+                onChange={(e) => setConfirmStoreBackup(e.target.checked)}
+                className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-[#2563EB]"
+              />
+              <span>
+                Yes, store and SHA-256 verify <code className="font-mono">DeployStudio_Archive_*.zip</code> before clearing history (orgs, packages, settings, archives, and security audit log remain intact).
+              </span>
+            </label>
           </div>
 
           {resetError && (
@@ -834,7 +962,12 @@ export default function DeploymentHistoryPage() {
             </button>
             <button
               type="submit"
-              disabled={resetting || resetConfirmText.trim() !== 'RESET HISTORY' || !resetPassword}
+              disabled={
+                resetting ||
+                !confirmStoreBackup ||
+                resetConfirmText.trim() !== 'RESET HISTORY' ||
+                !resetPassword
+              }
               className="stitch-btn-destructive text-xs"
             >
               {resetting ? 'Archiving & Resetting...' : 'Archive & Reset History'}
