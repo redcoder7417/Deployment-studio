@@ -21,6 +21,7 @@ import { buildDestructiveChangesZipBase64, generateDestructiveChangesXml } from 
 import { validatePackageComponents } from '../packages/package.validator.js';
 import { getWorkspaceSettingsRaw } from '../settings/settings.store.js';
 import { analyzePackageRisk } from '../risk/risk.service.js';
+import { requireDeploymentPasswordOrSetup } from '../security/security.service.js';
 import {
   appendDeploymentEvent,
   assessQuickDeployEligibility,
@@ -1397,6 +1398,13 @@ export async function startValidationOrDeployment(
     });
   }
 
+  let authResult = null;
+  if (!checkOnly) {
+    authResult = requireDeploymentPasswordOrSetup(body, {
+      actor: body.initiatedBy || 'Deploy Studio User',
+    });
+  }
+
   const deploymentName =
     String(body.deploymentName || '').trim() ||
     `${packageName || 'Ad-hoc Package'} (${checkOnly ? 'Validation' : 'Deploy'})`;
@@ -1462,12 +1470,17 @@ export async function startValidationOrDeployment(
   });
 
   if (body.waitForCompletion === true) {
-    return runnerPromise;
+    const completed = await runnerPromise;
+    return authResult?.recoveryCodes
+      ? { ...completed, initialRecoveryCodes: authResult.recoveryCodes }
+      : completed;
   }
 
   // Run asynchronously so Process Monitor can track progress cleanly
   runnerPromise.catch(() => {});
-  return job;
+  return authResult?.recoveryCodes
+    ? { ...job, initialRecoveryCodes: authResult.recoveryCodes }
+    : job;
 }
 
 function classifyRollbackScope(origJob, backup) {
@@ -1798,6 +1811,10 @@ export async function startDestructiveDeployment(
       // When typing DELETE <targetOrg.name> in destructive mode on Prod, accept either explicit confirmOrgName or matching org name
       confirmOrgName: body.confirmOrgName || targetOrg.name,
     },
+  });
+
+  const authResult = requireDeploymentPasswordOrSetup(body, {
+    actor: body.initiatedBy || 'Deploy Studio User',
   });
 
   const built = await buildDestructiveChangesZipBase64({
@@ -2290,6 +2307,10 @@ export async function startQuickDeploy(
     packageId: valJob.packageId,
     components: valJob.components || [],
     body,
+  });
+
+  const authResult = requireDeploymentPasswordOrSetup(body, {
+    actor: body.initiatedBy || 'Deploy Studio User',
   });
 
   const effectiveApiVersion =

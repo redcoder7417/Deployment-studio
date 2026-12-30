@@ -23,6 +23,9 @@ const env = {
   clientUrl: (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, ''),
   clientDistPath:
     process.env.CLIENT_DIST_PATH || path.resolve(serverRoot, '../client/dist'),
+  installDir:
+    process.env.DEPLOY_STUDIO_INSTALL_DIR || path.resolve(serverRoot, '..'),
+  archiveDir: process.env.DEPLOY_STUDIO_ARCHIVE_DIR || '',
   encryptionKey: process.env.ENCRYPTION_KEY || '',
   sfClientId: process.env.SF_CLIENT_ID || '',
   sfClientSecret: process.env.SF_CLIENT_SECRET || '',

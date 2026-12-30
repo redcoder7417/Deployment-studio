@@ -29,8 +29,11 @@ import {
   updateDeploymentJob,
 } from '../src/modules/deployments/deployment.store.js';
 import { buildDeployRecentValidationSoap } from '../src/integrations/salesforce/salesforceXml.service.js';
+import { setupInitialDeploymentPassword } from '../src/modules/security/security.service.js';
 
-async function withTempDeployEnv(fn) {
+const TEST_DEPLOY_PASSWORD = 'TestDeployPassword!2026';
+
+async function withTempDeployEnv(fn, { seedPassword = true } = {}) {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ds-deploy-life-'));
   const origOrgs = env.dataFilePath;
   const origDb = env.dbFilePath;
@@ -41,6 +44,13 @@ async function withTempDeployEnv(fn) {
     env.encryptionKey ||
     '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
   closeDatabase();
+
+  if (seedPassword) {
+    setupInitialDeploymentPassword({
+      password: TEST_DEPLOY_PASSWORD,
+      confirmPassword: TEST_DEPLOY_PASSWORD,
+    });
+  }
 
   try {
     await fn({ tempDir });
@@ -332,6 +342,7 @@ test('Phase 1.4: Cancel during startDeploy calls cancelDeploy once async ID arri
         operationType: 'deployment',
         checkOnly: false,
         confirmDeploy: true,
+        deploymentPassword: TEST_DEPLOY_PASSWORD,
         skipBackup: true,
         zipFileBase64: cancelTestZip,
         waitForCompletion: false,
@@ -480,6 +491,7 @@ test('Phase 1.5: Missing components check inspects retrieved.messages and filePr
         operationType: 'deployment',
         checkOnly: false,
         confirmDeploy: true,
+        deploymentPassword: TEST_DEPLOY_PASSWORD,
         components: [
           { metadataType: 'ApexClass', fullName: 'AccountController' },
           { metadataType: 'PermissionSet', fullName: 'Missing_PermSet' },
@@ -643,6 +655,7 @@ test('Phase 2.1 & 2.4: Enforces requireValidationBeforeProd (same content), defa
         checkOnly: false,
         confirmDeploy: true,
         confirmOrgName: prod.name,
+        deploymentPassword: TEST_DEPLOY_PASSWORD,
         apiVersion: '64.0',
         components: pkgComponents,
         waitForCompletion: true,
@@ -783,7 +796,7 @@ test('Phase 4.1: Quick deploy via deployRecentValidation enforces test/window/si
 
     const qdJob = await startQuickDeploy(
       validWithTests.jobId,
-      { confirmDeploy: true, waitForCompletion: true },
+      { confirmDeploy: true, deploymentPassword: TEST_DEPLOY_PASSWORD, waitForCompletion: true },
       {
         authRunner: async (_orgId, fn) =>
           fn({ instanceUrl: 'https://tgt.my.salesforce.com', accessToken: 'tok' }),
@@ -853,6 +866,7 @@ test('Phase 4.2: Pre-deploy target backup captures prior ZIP, rollback restores 
         operationType: 'deployment',
         checkOnly: false,
         confirmDeploy: true,
+        deploymentPassword: TEST_DEPLOY_PASSWORD,
         apiVersion: '65.0',
         components: pkgComponents,
         waitForCompletion: true,
@@ -1010,6 +1024,7 @@ test('Phase 4.3: Destructive changes generate destructiveChanges.xml ZIP, enforc
         targetOrgId: tgt.id,
         confirmDeploy: true,
         confirmDestructiveText: `DELETE ${tgt.name}`,
+        deploymentPassword: TEST_DEPLOY_PASSWORD,
         purgeOnDelete: true,
         components: deleteComponents,
         skipBackup: true,
@@ -1167,6 +1182,7 @@ test('Phase 4.4: Production guardrails require org name confirmation, default to
         checkOnly: false,
         confirmDeploy: true,
         confirmOrgName: prod.name,
+        deploymentPassword: TEST_DEPLOY_PASSWORD,
         criticalRiskOverrideReason: 'Approved emergency tax patch CHG-9001',
         apiVersion: '64.0',
         components: criticalComponents,
@@ -1302,6 +1318,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
         operationType: 'deployment',
         checkOnly: false,
         confirmDeploy: true,
+        deploymentPassword: TEST_DEPLOY_PASSWORD,
         components: [{ metadataType: 'CustomField', fullName: 'Account.Customer_Tier__c' }],
         waitForCompletion: true,
       },
@@ -1346,6 +1363,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
         operationType: 'deployment',
         checkOnly: false,
         confirmDeploy: true,
+        deploymentPassword: TEST_DEPLOY_PASSWORD,
         components: [
           { metadataType: 'CustomField', fullName: 'Account.Customer_Tier__c' },
           { metadataType: 'CustomField', fullName: 'Account.New_Field__c' },
@@ -1477,6 +1495,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
         checkOnly: false,
         confirmDeploy: true,
         confirmOrgName: prod.name,
+        deploymentPassword: TEST_DEPLOY_PASSWORD,
         apiVersion: '65.0',
         components: valComponents,
         waitForCompletion: true,
@@ -1618,6 +1637,7 @@ test('Phase 1 (New Fixes 1-5): Child XML verification, backup failure stop, cont
         operationType: 'deployment',
         checkOnly: false,
         confirmDeploy: true,
+        deploymentPassword: TEST_DEPLOY_PASSWORD,
         zipFileBase64: validClientZip,
         waitForCompletion: true,
       },

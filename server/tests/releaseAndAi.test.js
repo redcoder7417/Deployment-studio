@@ -20,6 +20,7 @@ import {
   buildRetrieveManifestSoap,
 } from '../src/integrations/salesforce/salesforceXml.service.js';
 import { startValidationOrDeployment } from '../src/modules/deployments/deployment.service.js';
+import { setupInitialDeploymentPassword } from '../src/modules/security/security.service.js';
 import { generateDeploymentWorkbookBuffer } from '../src/modules/tracker/xlsxWorkbook.generator.js';
 import { analyzeSalesforceErrors } from '../src/modules/ai/errorAnalyzer.service.js';
 import {
@@ -215,6 +216,10 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
     assert.ok(valJob.events.length >= 4);
 
     // Failed deployment run to verify failure tracking & analytics
+    setupInitialDeploymentPassword({
+      password: 'TestDeployPassword!2026',
+      confirmPassword: 'TestDeployPassword!2026',
+    });
     const failJob = await startValidationOrDeployment(
       {
         packageId: pkg.packageId,
@@ -224,6 +229,7 @@ test('DS-011 Risk Analysis, DS-012 Validation, DS-013 Deploy Guard, DS-016 Excel
         checkOnly: false,
         confirmDeploy: true,
         confirmOrgName: prodOrg.name,
+        deploymentPassword: 'TestDeployPassword!2026',
         testLevel: 'RunLocalTests',
         waitForCompletion: true,
       },

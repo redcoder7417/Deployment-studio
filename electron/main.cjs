@@ -130,6 +130,10 @@ async function startInProcessBackend() {
   process.env.CLIENT_URL = `http://localhost:${serverPort}`;
   process.env.CLIENT_DIST_PATH = clientDistPath;
   process.env.DEPLOY_STUDIO_DATA_DIR = userDataDir;
+  process.env.DEPLOY_STUDIO_INSTALL_DIR = app.isPackaged
+    ? path.dirname(process.execPath)
+    : path.resolve(__dirname, '..');
+  process.env.DEPLOY_STUDIO_ARCHIVE_DIR = path.join(app.getPath('userData'), 'archives');
   process.env.DEPLOY_STUDIO_DESKTOP = '1';
   // Desktop mode uses DPAPI-protected device-key.enc exclusively, never plaintext env fallback
   delete process.env.ENCRYPTION_KEY;

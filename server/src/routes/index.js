@@ -12,6 +12,7 @@ import riskRoutes from '../modules/risk/risk.routes.js';
 import deploymentRoutes from '../modules/deployments/deployment.routes.js';
 import trackerRoutes from '../modules/tracker/tracker.routes.js';
 import settingsRoutes from '../modules/settings/settings.routes.js';
+import securityRoutes from '../modules/security/security.routes.js';
 import aiRoutes from '../modules/ai/ai.routes.js';
 import { cancelOperation, listActiveOperations } from '../utils/operationRegistry.js';
 
@@ -58,6 +59,7 @@ router.use('/risk', riskRoutes);
 router.use('/deployments', deploymentRoutes);
 router.use('/tracker', trackerRoutes);
 router.use('/settings', settingsRoutes);
+router.use('/security', securityRoutes);
 router.use('/ai', aiRoutes);
 
 export default router;
